@@ -1,0 +1,111 @@
+from __future__ import annotations
+
+import json
+
+from fastapi import APIRouter, Depends, Request
+from pydantic import BaseModel, Field
+from sqlalchemy import delete, select
+from sqlalchemy.ext.asyncio import AsyncSession
+from sse_starlette.sse import EventSourceResponse
+
+from app.agent import stream_genie_turn
+from app.auth import get_current_user, get_current_user_and_token
+from app.db import get_db
+from app.models import ChatMessage, User
+
+
+router = APIRouter(prefix="/api/chat", tags=["chat"])
+
+
+class ChatRequest(BaseModel):
+    message: str = Field(..., min_length=1, max_length=2000)
+    persist_history: bool = True
+
+
+@router.post("")
+async def chat_sse(
+    body: ChatRequest,
+    request: Request,
+    auth_pair: tuple[User, str] = Depends(get_current_user_and_token),
+):
+    """
+    Streams Genie's response as Server-Sent Events:
+      event: tool_call | tool_result | cart | order_status | token | done
+    """
+    user, raw_token = auth_pair
+
+    async def event_stream():
+        try:
+            async for ev in stream_genie_turn(
+                fastapi_app=request.app,
+                user=user,
+                raw_token=raw_token,
+                user_message=body.message.strip(),
+                persist_history=body.persist_history,
+            ):
+                yield {
+                    "event": ev["event"],
+                    "data": json.dumps(ev["data"]),
+                }
+        except Exception as exc:
+            yield {
+                "event": "error",
+                "data": json.dumps({"message": str(exc)}),
+            }
+
+    return EventSourceResponse(event_stream())
+
+
+@router.post("/sync")
+async def chat_sync(
+    body: ChatRequest,
+    request: Request,
+    auth_pair: tuple[User, str] = Depends(get_current_user_and_token),
+) -> dict:
+    """Non-streaming JSON endpoint wrapping the exact same Genie turn (used by evals/run.py)."""
+    user, raw_token = auth_pair
+    done_payload: dict = {}
+    async for ev in stream_genie_turn(
+        fastapi_app=request.app,
+        user=user,
+        raw_token=raw_token,
+        user_message=body.message.strip(),
+        persist_history=body.persist_history,
+    ):
+        if ev["event"] == "done":
+            done_payload = ev["data"]
+    return done_payload
+
+
+@router.get("/history")
+async def get_chat_history(
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> list[dict]:
+    res = await db.execute(
+        select(ChatMessage)
+        .where(ChatMessage.user_id == user.id)
+        .order_by(ChatMessage.created_at.asc())
+        .limit(100)
+    )
+    rows = res.scalars().all()
+    return [
+        {
+            "id": r.id,
+            "role": r.role,
+            "content": r.content,
+            "tool_calls": list(r.tool_calls_json or []),
+            "created_at": r.created_at.isoformat(),
+        }
+        for r in rows
+    ]
+
+
+@router.delete("/history")
+async def clear_chat_history(
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    await db.execute(delete(ChatMessage).where(ChatMessage.user_id == user.id))
+    await db.commit()
+    return {"cleared": True}
