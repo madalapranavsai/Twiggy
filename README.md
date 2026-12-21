@@ -186,33 +186,23 @@ Create a free PostgreSQL database on **Supabase** or **Neon** and copy the conne
 
 ---
 
-### Option A (Recommended — Zero Sleep, Long-Lived SSE & Simulator): Google Cloud Run / Render / Railway / Fly.io + Vercel
+### Option A (Recommended — $0 Free Tier + Always Warm): Render + Vercel + Neon/Supabase
 
-#### 1. Deploy Backend (`FastAPI + /mcp + Order Simulator`)
-Pick any container host — all configs are included:
+#### 1. Deploy Backend on Render (`FastAPI + /mcp + Order Simulator`)
+[`render.yaml`](./render.yaml) is pre-configured as a 1-click Render Blueprint:
+1. Go to [dashboard.render.com](https://dashboard.render.com) → **New → Blueprint** and select your GitHub repo.
+2. Set the two secret env vars:
+   - `DATABASE_URL` = your **Neon** or **Supabase** PostgreSQL connection string
+   - `GEMINI_API_KEY` = your Google Gemini API key
+3. Render builds `backend/Dockerfile`, verifies `/health`, and gives you `https://twiggy-genie-api.onrender.com`.
+4. *(Optional — keep free Render awake 24/7 through Jan 31)*: In GitHub repo **Settings → Secrets and variables → Actions → Variables**, add `LIVE_BACKEND_URL=https://twiggy-genie-api.onrender.com` — [`.github/workflows/keepalive.yml`](./.github/workflows/keepalive.yml) automatically pings `/health` every 10 minutes!
 
-- **Google Cloud Run** (`asia-south1`, Mumbai — `--min-instances=1` keeps simulator & SSE warm):
-  ```bash
-  export GCP_PROJECT=your-gcp-project
-  export DATABASE_URL="postgresql://..."
-  export GEMINI_API_KEY="AIza..."
-  chmod +x scripts/deploy-cloudrun.sh
-  ./scripts/deploy-cloudrun.sh
-  ```
-  (Or trigger via Cloud Build using [`cloudbuild.yaml`](./cloudbuild.yaml).)
-- **Render** (Blueprint [`render.yaml`](./render.yaml)): Connect your GitHub repo on Render → New Blueprint → set `DATABASE_URL` and `GEMINI_API_KEY`.
-- **Railway** ([`railway.toml`](./railway.toml)): Connect repo → set `DATABASE_URL` and `GEMINI_API_KEY`.
-- **Fly.io** ([`fly.toml`](./fly.toml), Mumbai `bom`, `min_machines_running = 1`):
-  ```bash
-  fly launch --copy-config --no-deploy
-  fly secrets set DATABASE_URL="postgresql://..." GEMINI_API_KEY="AIza..."
-  fly deploy
-  ```
+*(Prefer **Railway** or **Fly.io** instead of Render? [`railway.toml`](./railway.toml) and [`fly.toml`](./fly.toml) are also ready out of the box!)*
 
 #### 2. Deploy Frontend on Vercel (Single Public URL!)
-1. Import the GitHub repo in Vercel and set **Root Directory** to `frontend`.
+1. Import the GitHub repo in [vercel.com](https://vercel.com) and set **Root Directory** to `frontend`.
 2. Add one environment variable:
-   - `BACKEND_URL` = `https://<your-cloud-run-or-render-backend-url>`
+   - `BACKEND_URL` = `https://twiggy-genie-api.onrender.com` (your Render / Railway / Fly backend URL)
    - *(Leave `NEXT_PUBLIC_API_URL` empty so the built-in Next.js streaming Route Handlers at `/api/[...path]`, `/mcp`, and `/health` proxy transparently from your single `https://your-app.vercel.app` URL!)*
 3. Deploy — your single live URL `https://your-app.vercel.app` now handles UI, `/api/eval/token`, and `/mcp`!
 

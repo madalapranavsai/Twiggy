@@ -1,0 +1,20 @@
+name: Keep-Alive Ping (Render Free Tier)
+
+on:
+  schedule:
+    # Ping /health every 10 minutes so free-tier Render stays warm through Jan 31
+    - cron: "*/10 * * * *"
+  workflow_dispatch:
+
+jobs:
+  ping:
+    if: ${{ vars.LIVE_BACKEND_URL != '' || vars.LIVE_APP_URL != '' }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Ping backend health
+        if: ${{ vars.LIVE_BACKEND_URL != '' }}
+        run: curl -fsS --max-time 25 "${{ vars.LIVE_BACKEND_URL }}/health" && echo ""
+
+      - name: Ping frontend health proxy
+        if: ${{ vars.LIVE_APP_URL != '' }}
+        run: curl -fsS --max-time 25 "${{ vars.LIVE_APP_URL }}/health" && echo ""

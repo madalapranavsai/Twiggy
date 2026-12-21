@@ -71,7 +71,7 @@ def create_app() -> FastAPI:
         allow_origin_regex=(
             None
             if origins == ["*"]
-            else r"https://.*\.(vercel\.app|onrender\.com|run\.app|fly\.dev|up\.railway\.app)"
+            else r"https://.*\.(vercel\.app|onrender\.com|fly\.dev|up\.railway\.app)"
         ),
         allow_credentials=origins != ["*"],
         allow_methods=["*"],

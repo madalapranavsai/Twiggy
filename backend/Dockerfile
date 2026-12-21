@@ -14,7 +14,7 @@ RUN pip install --no-cache-dir --upgrade pip \
 # Copy self-contained backend app (includes bundled data/twiggy_genie_v1)
 COPY app ./app
 
-# Run as non-root user for Cloud Run / Render / Fly security best practices
+# Run as non-root user for Render / Railway / Fly security best practices
 RUN useradd --create-home --shell /bin/bash appuser \
     && chown -R appuser:appuser /app
 USER appuser

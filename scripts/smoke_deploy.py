@@ -2,8 +2,8 @@
 """
 Post-Deploy Verification Script for Twiggy Genie.
 
-Tests any live deployment URL (Vercel single-URL proxy, Google Cloud Run,
-Render, Railway, Fly.io, or local dev) end-to-end across:
+Tests any live deployment URL (Vercel single-URL proxy, Render,
+Railway, Fly.io, or local dev) end-to-end across:
   1. GET /health (DB connectivity + 120 restaurants / 3,000 dishes seeded)
   2. POST /api/eval/token (required automated evaluation contract)
   3. Unauthenticated /mcp -> 401
