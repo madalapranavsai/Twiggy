@@ -129,15 +129,15 @@ Open [http://localhost:3000](http://localhost:3000) and click **1-Click Demo Log
 
 ---
 
-## Testing (`pytest`)
+## Testing (`pytest` — 93% Backend Coverage)
 
-38 automated tests covering the full diet & allergen matrices, prompt-injection sanitization across all 8 injected restaurants, Haversine ETA & search filters, closed-restaurant blocking, order lifecycle & cancel rules, group order guardrails, and Streamable HTTP `/mcp` confirmation security (missing, expired, reused, stale `cart_hash`, cross-user hijack, and >₹2,000 high-value confirmation):
+52 automated tests covering the full diet & allergen matrices, prompt-injection sanitization across all 8 injected restaurants, Haversine ETA & search filters, closed-restaurant blocking, order lifecycle & cancel rules, group order guardrails, Neon/Supabase Postgres URL normalization, Streamable HTTP `/mcp` confirmation security (missing, expired, reused, stale `cart_hash`, cross-user hijack, and >₹2,000 high-value confirmation), and deterministic **mocked-Gemini end-to-end Genie agent & SSE tests** (98% coverage on `app/agent.py`, verifying code-level premature-order & >₹2,000 double-confirmation gates without external LLM calls):
 
 ```bash
 cd backend
-.venv/bin/pytest -v
+.venv/bin/pytest -v --cov=app --cov-report=term-missing --cov-fail-under=90
 ```
-Result: **38 passed in 0.87s**.
+Result: **52 passed · 93% total coverage** (enforced at `>=90%` in [`.github/workflows/ci.yml`](./.github/workflows/ci.yml)).
 
 ---
 

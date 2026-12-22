@@ -27,8 +27,8 @@ jobs:
       - name: Sync dependencies
         run: uv sync
 
-      - name: Run pytest with coverage
-        run: uv run pytest -v --cov=app --cov-report=term-missing
+      - name: Run pytest with coverage gate (>=90%)
+        run: uv run pytest -v --cov=app --cov-report=term-missing --cov-fail-under=90
 
   frontend-build:
     name: Frontend Typecheck & Next.js Build
