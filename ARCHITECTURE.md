@@ -147,6 +147,6 @@ Genie (`backend/app/agent.py`) runs a Gemini 2.5 Flash function-calling loop ove
 
 ## 8. Deployment Architecture
 
-- **Database**: Neon Postgres (`DATABASE_URL=postgresql+asyncpg://...`).
-- **Backend (FastAPI + MCP + Simulator)**: Deployed via `backend/Dockerfile` on Render / Railway / Fly.io (persistent process keeps the order simulator & SSE streams alive).
-- **Frontend (Next.js 16)**: Deployed on Vercel with `NEXT_PUBLIC_API_URL` pointing to the backend URL.
+- **Database**: Neon or Supabase Postgres (`DATABASE_URL=postgresql+asyncpg://...`, with automatic TLS and `statement_cache_size=0` for PgBouncer compatibility).
+- **Backend (FastAPI + MCP + Simulator)**: Deployed via `backend/Dockerfile` on Render (`render.yaml`), Railway (`railway.toml`), or Fly.io (`fly.toml`) — persistent process keeps the order simulator & SSE streams alive.
+- **Frontend (Next.js 16)**: Deployed on Vercel (`Root Directory: frontend`) with `BACKEND_URL` pointing to the backend URL, so one public `https://your-app.vercel.app` URL serves the UI, `/api/*`, `/api/eval/token`, `/health`, and Streamable HTTP `/mcp`.

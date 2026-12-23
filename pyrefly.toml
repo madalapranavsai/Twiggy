@@ -1,0 +1,4 @@
+project-includes = ["backend", "evals", "scripts"]
+project-excludes = ["**/.venv", "**/node_modules", "**/.next", "**/__pycache__"]
+search-path = ["backend"]
+python-interpreter-path = "backend/.venv/bin/python"

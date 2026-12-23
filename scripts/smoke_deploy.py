@@ -24,7 +24,6 @@ from __future__ import annotations
 
 import argparse
 import asyncio
-import json
 import sys
 from pathlib import Path
 
@@ -99,7 +98,8 @@ async def run_smoke(base_url: str, check_ui: bool) -> None:
         headers={"Authorization": f"Bearer {token}"},
         timeout=30.0,
     ) as authed:
-        async with streamable_http_client(f"{base}/mcp", http_client=authed) as (rs, ws):
+        async with streamable_http_client(f"{base}/mcp", http_client=authed) as streams:
+            rs, ws = streams[0], streams[1]
             async with ClientSession(rs, ws) as sess:
                 await sess.initialize()
                 tools_resp = await sess.list_tools()
