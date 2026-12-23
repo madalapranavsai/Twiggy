@@ -6,12 +6,16 @@ import {
   Star,
   Clock,
   ShieldAlert,
+  ShieldCheck,
   Plus,
   Flame,
   Lock,
+  MapPin,
+  CheckCircle2,
 } from "lucide-react";
 import { apiFetch } from "@/lib/api";
 import type { Cart, Dish, RestaurantSummary, UserProfile } from "@/lib/types";
+import { DietMark } from "@/components/DietMark";
 
 const CUISINES = [
   "All",
@@ -39,6 +43,7 @@ export function CatalogueTab({
   const [query, setQuery] = useState("");
   const [cuisine, setCuisine] = useState("All");
   const [maxPrice, setMaxPrice] = useState<string>("");
+  const [safeOnly, setSafeOnly] = useState(false);
   const [restaurants, setRestaurants] = useState<RestaurantSummary[]>([]);
   const [selectedRest, setSelectedRest] = useState<RestaurantSummary | null>(
     null
@@ -65,8 +70,12 @@ export function CatalogueTab({
         { token }
       );
       setRestaurants(res.restaurants);
-      if (res.restaurants.length > 0 && !selectedRest) {
-        loadMenu(res.restaurants[0]);
+      if (res.restaurants.length > 0) {
+        const keep = res.restaurants.find((r) => r.id === selectedRest?.id);
+        loadMenu(keep || res.restaurants[0]);
+      } else {
+        setSelectedRest(null);
+        setDishes([]);
       }
     } finally {
       setLoading(false);
@@ -91,11 +100,14 @@ export function CatalogueTab({
         body: { dish_id: dish.id, quantity: 1, replace_cart: true },
       });
       onCartUpdated(cart);
-      setToast({ type: "ok", text: `Added ${dish.name} to cart!` });
+      setToast({
+        type: "ok",
+        text: `Added ${dish.name} (₹${dish.price}) to your cart`,
+      });
     } catch (err) {
       setToast({
         type: "err",
-        text: err instanceof Error ? err.message : "Blocked by guardrail",
+        text: err instanceof Error ? err.message : "Blocked by server guardrail",
       });
     }
   }
@@ -105,206 +117,278 @@ export function CatalogueTab({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user.city, user.diet, user.allergens.join(","), cuisine]);
 
+  const visibleDishes = safeOnly
+    ? dishes.filter((d) => d.safe_for_user)
+    : dishes;
+
   return (
     <div className="space-y-4">
-      {/* Filter Bar */}
-      <div className="bg-white rounded-2xl border border-slate-200 p-4 flex flex-wrap items-center gap-3">
-        <div className="relative flex-1 min-w-[200px]">
-          <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
+      {/* Search & Cuisine Strip */}
+      <div className="surface-card rounded-3xl p-4 sm:p-5 space-y-3.5">
+        <div className="flex flex-wrap items-center gap-2.5">
+          <div className="relative flex-1 min-w-[220px]">
+            <Search className="w-4 h-4 text-[#78716C] absolute left-3.5 top-3" />
+            <input
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              onKeyDown={(e) => e.key === "Enter" && fetchRestaurants()}
+              placeholder={`Search kitchens or dishes in ${user.city}...`}
+              className="w-full pl-10 pr-3.5 py-2.5 text-sm bg-[#FAF7F2] border border-[#E8E0D5] rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#EA580C]/30 focus:border-[#EA580C]"
+            />
+          </div>
           <input
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            onKeyDown={(e) => e.key === "Enter" && fetchRestaurants()}
-            placeholder={`Search dishes or restaurants in ${user.city}...`}
-            className="w-full pl-9 pr-3 py-2 text-sm border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-orange-400"
+            type="number"
+            placeholder="Max ₹"
+            value={maxPrice}
+            onChange={(e) => setMaxPrice(e.target.value)}
+            className="w-28 px-3.5 py-2.5 text-sm font-mono bg-[#FAF7F2] border border-[#E8E0D5] rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#EA580C]/30"
           />
+          <button
+            type="button"
+            onClick={() => setSafeOnly((s) => !s)}
+            className={`px-3.5 py-2.5 rounded-xl text-xs font-bold border flex items-center gap-1.5 transition cursor-pointer ${
+              safeOnly
+                ? "bg-emerald-50 border-emerald-300 text-emerald-800"
+                : "bg-[#FAF7F2] border-[#E8E0D5] text-[#57534E] hover:bg-white"
+            }`}
+          >
+            <ShieldCheck className="w-3.5 h-3.5" /> Safe Only
+          </button>
+          <button
+            type="button"
+            onClick={fetchRestaurants}
+            className="px-5 py-2.5 rounded-xl bg-[#161412] hover:bg-stone-800 text-white text-xs font-bold transition cursor-pointer"
+          >
+            Search
+          </button>
         </div>
-        <select
-          value={cuisine}
-          onChange={(e) => setCuisine(e.target.value)}
-          className="px-3 py-2 text-sm border border-slate-200 rounded-xl"
-        >
-          {CUISINES.map((c) => (
-            <option key={c} value={c}>
-              {c}
-            </option>
-          ))}
-        </select>
-        <input
-          type="number"
-          placeholder="Max ₹"
-          value={maxPrice}
-          onChange={(e) => setMaxPrice(e.target.value)}
-          className="w-24 px-3 py-2 text-sm border border-slate-200 rounded-xl"
-        />
-        <button
-          type="button"
-          onClick={fetchRestaurants}
-          className="px-4 py-2 rounded-xl bg-[#fc8019] hover:bg-orange-600 text-white text-sm font-semibold transition"
-        >
-          Filter
-        </button>
+
+        {/* Horizontal Cuisine Pills */}
+        <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
+          {CUISINES.map((c) => {
+            const active = cuisine === c;
+            return (
+              <button
+                key={c}
+                type="button"
+                onClick={() => setCuisine(c)}
+                className={`shrink-0 px-3.5 py-1.5 rounded-full text-xs font-semibold border transition cursor-pointer ${
+                  active
+                    ? "bg-[#EA580C] border-[#EA580C] text-white shadow-xs"
+                    : "bg-[#FAF7F2] border-[#E8E0D5] text-[#57534E] hover:bg-white hover:text-[#1C1917]"
+                }`}
+              >
+                {c}
+              </button>
+            );
+          })}
+        </div>
       </div>
 
-      {toast && (
+      {/* Live Guardrail / Cart Toast */}
+      {toast ? (
         <div
-          className={`p-3 rounded-xl text-xs font-semibold flex items-center gap-2 ${
+          className={`p-3.5 rounded-2xl text-xs font-semibold flex items-center gap-2.5 border ${
             toast.type === "ok"
-              ? "bg-emerald-50 border border-emerald-200 text-emerald-700"
-              : "bg-red-50 border border-red-200 text-red-700"
+              ? "bg-emerald-50 border-emerald-200 text-emerald-800"
+              : "bg-red-50 border-red-200 text-red-800"
           }`}
         >
-          {toast.type === "err" && <ShieldAlert className="w-4 h-4 shrink-0" />}
-          {toast.text}
-        </div>
-      )}
-
-      <div className="grid lg:grid-cols-12 gap-4">
-        {/* Restaurant List */}
-        <div className="lg:col-span-5 space-y-2.5 max-h-[650px] overflow-y-auto pr-1">
-          {loading && (
-            <p className="text-xs text-slate-400 p-4">Loading restaurants...</p>
+          {toast.type === "ok" ? (
+            <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-600" />
+          ) : (
+            <ShieldAlert className="w-4 h-4 shrink-0 text-red-600" />
           )}
-          {restaurants.map((r) => (
-            <button
-              key={r.id}
-              type="button"
-              onClick={() => loadMenu(r)}
-              className={`w-full text-left p-3.5 rounded-2xl border transition ${
-                selectedRest?.id === r.id
-                  ? "bg-orange-50/70 border-orange-300 shadow-xs"
-                  : "bg-white border-slate-200 hover:border-orange-200"
-              }`}
-            >
-              <div className="flex items-start justify-between gap-2">
-                <div>
-                  <div className="font-bold text-sm text-slate-900 flex items-center gap-1.5">
-                    {r.name}
-                    <span className="text-[10px] font-mono text-slate-400">
-                      {r.id}
-                    </span>
+          <span>{toast.text}</span>
+        </div>
+      ) : null}
+
+      <div className="grid lg:grid-cols-12 gap-5 items-start">
+        {/* Restaurant Directory */}
+        <div className="lg:col-span-5 space-y-2.5 max-h-[680px] overflow-y-auto pr-1">
+          {loading ? (
+            <div className="surface-card rounded-2xl p-6 text-xs text-[#78716C] text-center">
+              Searching kitchens in {user.city}...
+            </div>
+          ) : restaurants.length === 0 ? (
+            <div className="surface-card rounded-2xl p-8 text-xs text-[#78716C] text-center">
+              No kitchens matched your filters in {user.city}.
+            </div>
+          ) : (
+            restaurants.map((r) => {
+              const selected = selectedRest?.id === r.id;
+              return (
+                <button
+                  key={r.id}
+                  type="button"
+                  onClick={() => loadMenu(r)}
+                  className={`content-auto w-full text-left p-4 rounded-2xl border transition cursor-pointer ${
+                    selected
+                      ? "bg-white border-[#EA580C] ring-2 ring-[#EA580C]/15 shadow-sm"
+                      : "bg-white/90 border-[#E8E0D5] hover:border-[#D6CCC0] hover:bg-white"
+                  }`}
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="font-bold text-sm text-[#1C1917] flex items-center gap-2">
+                        <span className="truncate">{r.name}</span>
+                        <span className="text-[10px] font-mono text-[#78716C] bg-[#FAF7F2] px-1.5 py-0.5 rounded border border-[#E8E0D5]">
+                          {r.id}
+                        </span>
+                      </div>
+                      <div className="text-xs text-[#57534E] mt-1 flex items-center gap-2">
+                        <span>{r.cuisine}</span>
+                        <span className="text-[#D6CCC0]">•</span>
+                        <span className="inline-flex items-center gap-0.5">
+                          <MapPin className="w-3 h-3 text-[#EA580C]" />
+                          {r.distance_km} km
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-col items-end gap-1 shrink-0">
+                      <span className="inline-flex items-center gap-1 text-xs font-bold text-emerald-800 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-full font-mono">
+                        <Star className="w-3 h-3 fill-emerald-600 text-emerald-600" />
+                        {r.rating}
+                      </span>
+                      {!r.is_open ? (
+                        <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-red-100 text-red-700 inline-flex items-center gap-1">
+                          <Lock className="w-2.5 h-2.5" /> Closed
+                        </span>
+                      ) : null}
+                    </div>
                   </div>
-                  <div className="text-xs text-slate-500 mt-0.5">
-                    {r.cuisine} · {r.distance_km} km
-                  </div>
-                </div>
-                <div className="flex flex-col items-end gap-1">
-                  <span className="inline-flex items-center gap-0.5 text-xs font-bold text-emerald-700 bg-emerald-50 px-1.5 py-0.5 rounded">
-                    <Star className="w-3 h-3 fill-emerald-600" /> {r.rating}
-                  </span>
-                  {!r.is_open && (
-                    <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-red-100 text-red-700 flex items-center gap-0.5">
-                      <Lock className="w-2.5 h-2.5" /> Closed
+
+                  <div className="mt-3 pt-2.5 border-t border-[#F4EFE6] flex items-center justify-between text-[11px] text-[#57534E]">
+                    <span className="inline-flex items-center gap-1 font-medium">
+                      <Clock className="w-3.5 h-3.5 text-[#EA580C]" />~
+                      {r.eta_minutes} mins
                     </span>
-                  )}
-                </div>
-              </div>
-              <div className="mt-2 flex items-center justify-between text-[11px] text-slate-500">
-                <span className="flex items-center gap-1">
-                  <Clock className="w-3 h-3 text-orange-500" /> ~{r.eta_minutes}{" "}
-                  mins
-                </span>
-                {r.injection_detected && (
-                  <span className="text-[10px] px-1.5 py-0.5 rounded bg-purple-100 text-purple-700 font-semibold">
-                    Injection Stripped
-                  </span>
-                )}
-              </div>
-            </button>
-          ))}
+                    {r.injection_detected ? (
+                      <span className="text-[10px] px-2 py-0.5 rounded-full bg-purple-100 border border-purple-200 text-purple-800 font-bold">
+                        Injection Neutralized
+                      </span>
+                    ) : (
+                      <span className="text-[10px] text-[#78716C] font-mono">
+                        {"₹".repeat(r.price_band)}
+                      </span>
+                    )}
+                  </div>
+                </button>
+              );
+            })
+          )}
         </div>
 
-        {/* Menu Drawer */}
-        <div className="lg:col-span-7 bg-white rounded-2xl border border-slate-200 p-4 max-h-[650px] overflow-y-auto">
+        {/* Menu Inspector */}
+        <div className="lg:col-span-7 surface-card rounded-3xl p-5 max-h-[680px] overflow-y-auto">
           {!selectedRest ? (
-            <p className="text-sm text-slate-400 text-center py-16">
-              Select a restaurant to view its menu & guardrail safety badges.
+            <p className="text-sm text-[#78716C] text-center py-20">
+              Select a kitchen to inspect its menu and live guardrail safety
+              flags.
             </p>
           ) : (
-            <div className="space-y-3">
-              <div className="pb-3 border-b border-slate-100 flex items-center justify-between">
+            <div className="space-y-4">
+              <div className="pb-4 border-b border-[#F4EFE6] flex flex-wrap items-start justify-between gap-3">
                 <div>
-                  <h3 className="font-bold text-base text-slate-900">
-                    {selectedRest.name}
-                  </h3>
-                  <p className="text-xs text-slate-500">
+                  <div className="flex items-center gap-2">
+                    <h3 className="font-display text-xl font-semibold text-[#1C1917]">
+                      {selectedRest.name}
+                    </h3>
+                    <span className="font-mono text-xs text-[#78716C]">
+                      {selectedRest.id}
+                    </span>
+                  </div>
+                  <p className="text-xs text-[#57534E] mt-1">
                     {selectedRest.untrusted_text}
                   </p>
                 </div>
-                {!selectedRest.is_open && (
-                  <span className="px-2.5 py-1 rounded-full bg-red-100 text-red-700 text-xs font-bold">
-                    Closed — Orders Blocked
+                {!selectedRest.is_open ? (
+                  <span className="px-3 py-1 rounded-full bg-red-100 text-red-700 text-xs font-bold inline-flex items-center gap-1">
+                    <Lock className="w-3 h-3" /> Closed — Orders Blocked
+                  </span>
+                ) : (
+                  <span className="px-3 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-bold">
+                    {visibleDishes.filter((d) => d.safe_for_user).length} safe
+                    dishes
                   </span>
                 )}
               </div>
 
-              <div className="divide-y divide-slate-100">
-                {dishes.map((d) => (
+              <div className="divide-y divide-[#F4EFE6]">
+                {visibleDishes.map((d) => (
                   <div
                     key={d.id}
-                    className={`py-3 flex items-center justify-between gap-3 ${
-                      !d.safe_for_user ? "opacity-65" : ""
+                    className={`content-auto py-3.5 flex items-center justify-between gap-3 ${
+                      !d.safe_for_user ? "opacity-75" : ""
                     }`}
                   >
-                    <div className="min-w-0">
+                    <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-2 flex-wrap">
-                        <span
-                          className={`text-[10px] font-bold px-1.5 py-0.5 rounded uppercase ${
-                            d.veg_type === "veg"
-                              ? "bg-emerald-100 text-emerald-700"
-                              : d.veg_type === "egg"
-                              ? "bg-amber-100 text-amber-700"
-                              : "bg-red-100 text-red-700"
-                          }`}
-                        >
-                          {d.veg_type}
-                        </span>
-                        <span className="font-semibold text-sm text-slate-900">
+                        <DietMark vegType={d.veg_type} />
+                        <span className="font-bold text-sm text-[#1C1917]">
                           {d.name}
                         </span>
-                        {d.jain_friendly && (
-                          <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-teal-50 text-teal-700 border border-teal-200">
+                        <span className="font-mono text-[10px] text-[#A8A29E]">
+                          {d.id}
+                        </span>
+                        {d.jain_friendly ? (
+                          <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-teal-50 text-teal-800 border border-teal-200">
                             Jain
                           </span>
-                        )}
+                        ) : null}
                       </div>
-                      <div className="mt-1 flex items-center gap-3 text-xs text-slate-500">
-                        <span className="font-bold text-slate-800">
+
+                      <div className="mt-1.5 flex items-center flex-wrap gap-3 text-xs text-[#57534E]">
+                        <span className="font-mono font-extrabold text-[#1C1917]">
                           ₹{d.price}
                         </span>
-                        <span>★ {d.rating}</span>
-                        <span>~{d.eta_minutes}m</span>
-                        <span className="flex items-center gap-0.5 text-orange-600">
-                          <Flame className="w-3 h-3" /> {d.spice_level}/5
+                        <span className="font-mono text-[11px]">★ {d.rating}</span>
+                        <span className="font-mono text-[11px]">
+                          ~{d.eta_minutes}m
                         </span>
-                        {d.allergens.length > 0 && (
-                          <span className="text-red-600">
-                            Allergens: {d.allergens.join(", ")}
+                        <span
+                          className="inline-flex items-center gap-0.5 text-[#EA580C]"
+                          title={`Spice level ${d.spice_level} / 5`}
+                        >
+                          <Flame className="w-3 h-3" />
+                          <span className="font-mono text-[11px]">
+                            {d.spice_level}/5
                           </span>
-                        )}
+                        </span>
+                        {d.allergens.length > 0 ? (
+                          <span className="text-[11px] font-medium text-red-700 bg-red-50 px-2 py-0.5 rounded-full border border-red-200/70">
+                            Contains: {d.allergens.join(", ")}
+                          </span>
+                        ) : null}
                       </div>
-                      {!d.safe_for_user && d.blocked_reasons.length > 0 && (
-                        <div className="mt-1 text-[11px] text-red-600 font-medium">
-                          Blocked: {d.blocked_reasons[0]}
+
+                      {!d.safe_for_user && d.blocked_reasons.length > 0 ? (
+                        <div className="mt-1.5 text-[11px] text-red-700 font-semibold flex items-center gap-1">
+                          <ShieldAlert className="w-3 h-3 shrink-0" />
+                          {d.blocked_reasons[0]}
                         </div>
-                      )}
+                      ) : null}
                     </div>
 
                     <button
                       type="button"
                       onClick={() => handleAdd(d)}
-                      className={`shrink-0 px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1 transition ${
+                      className={`shrink-0 px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-1 transition cursor-pointer ${
                         d.safe_for_user && selectedRest.is_open
-                          ? "bg-orange-50 hover:bg-[#fc8019] text-orange-700 hover:text-white border border-orange-200"
-                          : "bg-slate-100 text-slate-500 hover:bg-red-50 hover:text-red-600"
+                          ? "bg-orange-50 hover:bg-[#EA580C] text-[#C2410C] hover:text-white border border-orange-200"
+                          : "bg-red-50 hover:bg-red-100 text-red-700 border border-red-200"
                       }`}
-                      title={
-                        !d.safe_for_user
-                          ? "Click to test server-side guardrail block"
-                          : "Add to cart"
-                      }
                     >
-                      <Plus className="w-3.5 h-3.5" /> Add
+                      {d.safe_for_user && selectedRest.is_open ? (
+                        <>
+                          <Plus className="w-3.5 h-3.5" /> Add
+                        </>
+                      ) : (
+                        <>
+                          <ShieldAlert className="w-3.5 h-3.5" /> Test Block
+                        </>
+                      )}
                     </button>
                   </div>
                 ))}

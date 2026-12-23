@@ -3,9 +3,17 @@
 import { useEffect, useState } from "react";
 import { useParams } from "next/navigation";
 import Link from "next/link";
-import { Users, Plus, ShieldAlert, CheckCircle2, ArrowLeft } from "lucide-react";
+import {
+  Users,
+  Plus,
+  ShieldAlert,
+  CheckCircle2,
+  ArrowLeft,
+  Utensils,
+} from "lucide-react";
 import { apiFetch } from "@/lib/api";
 import { ALLERGENS, type DietType, type Dish, type GroupSession } from "@/lib/types";
+import { DietMark } from "@/components/DietMark";
 
 export default function GroupOrderPage() {
   const params = useParams<{ code: string }>();
@@ -74,75 +82,84 @@ export default function GroupOrderPage() {
   }
 
   return (
-    <div className="min-h-screen bg-slate-50 p-4 sm:p-8">
-      <div className="max-w-4xl mx-auto space-y-5">
+    <div className="min-h-screen p-4 sm:p-8">
+      <div className="max-w-5xl mx-auto space-y-5">
         <div className="flex items-center justify-between">
           <Link
             href="/"
-            className="text-xs font-semibold text-slate-500 hover:text-orange-600 flex items-center gap-1"
+            className="text-xs font-bold text-[#57534E] hover:text-[#EA580C] inline-flex items-center gap-1.5"
           >
             <ArrowLeft className="w-3.5 h-3.5" /> Back to Twiggy Genie
           </Link>
-          <span className="font-mono text-xs font-bold px-2.5 py-1 rounded-full bg-orange-100 text-orange-700">
-            Group Code: {code}
+          <span className="font-mono text-xs font-bold px-3 py-1 rounded-full bg-[#161412] text-orange-300">
+            GROUP · {code}
           </span>
         </div>
 
         {!session ? (
-          <div className="bg-white rounded-2xl border border-slate-200 p-10 text-center text-sm text-slate-500">
+          <div className="surface-card rounded-3xl p-12 text-center text-sm text-[#78716C]">
             Loading group order...
           </div>
         ) : (
           <>
-            <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-4">
-              <div className="flex items-center justify-between">
-                <div>
-                  <h1 className="text-xl font-extrabold text-slate-900 flex items-center gap-2">
-                    <Users className="w-5 h-5 text-[#fc8019]" /> {session.title}
-                  </h1>
-                  <p className="text-xs text-slate-500 mt-0.5">
-                    Ordering from <strong>{session.restaurant_name}</strong> (
-                    {session.city}) · Status: {session.status}
-                  </p>
+            <div className="surface-card rounded-3xl p-6 space-y-5">
+              <div className="flex flex-wrap items-center justify-between gap-4">
+                <div className="flex items-center gap-3">
+                  <div className="w-11 h-11 rounded-2xl bg-gradient-to-br from-[#EA580C] to-[#FC8019] text-white flex items-center justify-center shadow-sm">
+                    <Utensils className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <h1 className="font-display text-2xl font-semibold text-[#1C1917] flex items-center gap-2">
+                      {session.title}
+                    </h1>
+                    <p className="text-xs text-[#57534E]">
+                      Ordering from <strong>{session.restaurant_name}</strong> (
+                      {session.city}) · Status:{" "}
+                      <span className="font-mono font-semibold text-emerald-700">
+                        {session.status}
+                      </span>
+                    </p>
+                  </div>
                 </div>
-                <div className="text-right">
-                  <div className="text-xs text-slate-400">Group Subtotal</div>
-                  <div className="text-lg font-extrabold text-slate-900">
+                <div className="px-4 py-2.5 rounded-2xl bg-[#FAF7F2] border border-[#E8E0D5] text-right">
+                  <div className="text-[11px] text-[#78716C] font-semibold">
+                    Group Subtotal
+                  </div>
+                  <div className="font-mono text-xl font-extrabold text-[#1C1917]">
                     ₹{session.subtotal}
                   </div>
                 </div>
               </div>
 
-              {/* Participant Safety Profile */}
-              <div className="grid sm:grid-cols-3 gap-3 pt-3 border-t border-slate-100">
+              <div className="grid sm:grid-cols-3 gap-3.5 pt-4 border-t border-[#F4EFE6]">
                 <div>
-                  <label className="block text-xs font-semibold text-slate-600 mb-1">
+                  <label className="block text-xs font-semibold text-[#44403C] mb-1">
                     Your Name
                   </label>
                   <input
                     value={name}
                     onChange={(e) => setName(e.target.value)}
                     placeholder="e.g. Priya"
-                    className="w-full px-3 py-2 text-sm border border-slate-200 rounded-xl"
+                    className="w-full px-3.5 py-2.5 text-sm bg-[#FAF7F2] border border-[#E8E0D5] rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#EA580C]/30"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-slate-600 mb-1">
-                    Your Diet
+                  <label className="block text-xs font-semibold text-[#44403C] mb-1">
+                    Your Diet Guardrail
                   </label>
                   <select
                     value={diet}
                     onChange={(e) => setDiet(e.target.value as DietType)}
-                    className="w-full px-3 py-2 text-sm border border-slate-200 rounded-xl"
+                    className="w-full px-3.5 py-2.5 text-sm bg-[#FAF7F2] border border-[#E8E0D5] rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#EA580C]/30"
                   >
-                    <option value="veg">Veg</option>
+                    <option value="veg">Pure Veg</option>
                     <option value="jain">Jain</option>
                     <option value="eggetarian">Eggetarian</option>
                     <option value="nonveg">Non-Veg</option>
                   </select>
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-slate-600 mb-1">
+                  <label className="block text-xs font-semibold text-[#44403C] mb-1.5">
                     Your Allergens
                   </label>
                   <div className="flex flex-wrap gap-1">
@@ -153,10 +170,10 @@ export default function GroupOrderPage() {
                           key={al.id}
                           type="button"
                           onClick={() => toggleAllergen(al.id)}
-                          className={`px-2 py-0.5 rounded-full text-[11px] font-medium border ${
+                          className={`px-2.5 py-1 rounded-full text-[11px] font-semibold border cursor-pointer ${
                             active
                               ? "bg-red-50 border-red-300 text-red-700"
-                              : "bg-slate-50 border-slate-200 text-slate-600"
+                              : "bg-[#FAF7F2] border-[#E8E0D5] text-[#57534E]"
                           }`}
                         >
                           {al.label}
@@ -168,54 +185,56 @@ export default function GroupOrderPage() {
               </div>
             </div>
 
-            {feedback && (
+            {feedback ? (
               <div
-                className={`p-3 rounded-xl text-xs font-semibold flex items-center gap-2 ${
+                className={`p-3.5 rounded-2xl text-xs font-semibold flex items-center gap-2 border ${
                   feedback.type === "ok"
-                    ? "bg-emerald-50 border border-emerald-200 text-emerald-700"
-                    : "bg-red-50 border border-red-200 text-red-700"
+                    ? "bg-emerald-50 border-emerald-200 text-emerald-800"
+                    : "bg-red-50 border-red-200 text-red-800"
                 }`}
               >
                 {feedback.type === "ok" ? (
-                  <CheckCircle2 className="w-4 h-4" />
+                  <CheckCircle2 className="w-4 h-4 shrink-0" />
                 ) : (
-                  <ShieldAlert className="w-4 h-4" />
+                  <ShieldAlert className="w-4 h-4 shrink-0" />
                 )}
                 {feedback.text}
               </div>
-            )}
+            ) : null}
 
             <div className="grid md:grid-cols-12 gap-5">
-              {/* Menu */}
-              <div className="md:col-span-7 bg-white rounded-2xl border border-slate-200 p-4 space-y-2 max-h-[520px] overflow-y-auto">
-                <h2 className="font-bold text-sm text-slate-900 pb-2 border-b border-slate-100">
+              <div className="md:col-span-7 surface-card rounded-3xl p-5 space-y-2 max-h-[540px] overflow-y-auto">
+                <h2 className="font-display font-semibold text-base text-[#1C1917] pb-3 border-b border-[#F4EFE6]">
                   Menu ({dishes.length} dishes)
                 </h2>
                 {dishes.map((d) => (
                   <div
                     key={d.id}
-                    className={`py-2.5 border-b border-slate-50 flex items-center justify-between gap-2 ${
-                      !d.safe_for_user ? "opacity-60" : ""
+                    className={`content-auto py-3 border-b border-[#F4EFE6] flex items-center justify-between gap-2 ${
+                      !d.safe_for_user ? "opacity-65" : ""
                     }`}
                   >
-                    <div>
-                      <div className="font-semibold text-sm text-slate-800">
-                        {d.name}{" "}
-                        <span className="text-xs font-normal text-slate-500">
-                          (₹{d.price})
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2">
+                        <DietMark vegType={d.veg_type} size="xs" />
+                        <span className="font-bold text-sm text-[#1C1917]">
+                          {d.name}
+                        </span>
+                        <span className="font-mono text-xs text-[#57534E]">
+                          ₹{d.price}
                         </span>
                       </div>
-                      {!d.safe_for_user && (
-                        <div className="text-[11px] text-red-600">
+                      {!d.safe_for_user ? (
+                        <div className="text-[11px] text-red-700 font-medium mt-0.5 pl-5">
                           {d.blocked_reasons[0]}
                         </div>
-                      )}
+                      ) : null}
                     </div>
                     <button
                       type="button"
                       disabled={session.status !== "OPEN"}
                       onClick={() => handleAdd(d)}
-                      className="px-3 py-1.5 rounded-lg bg-orange-50 hover:bg-[#fc8019] text-orange-700 hover:text-white text-xs font-bold flex items-center gap-1 transition disabled:opacity-40"
+                      className="shrink-0 px-3 py-1.5 rounded-xl bg-orange-50 hover:bg-[#EA580C] text-[#C2410C] hover:text-white border border-orange-200 text-xs font-bold inline-flex items-center gap-1 transition disabled:opacity-40 cursor-pointer"
                     >
                       <Plus className="w-3.5 h-3.5" /> Add
                     </button>
@@ -223,31 +242,36 @@ export default function GroupOrderPage() {
                 ))}
               </div>
 
-              {/* Group Basket */}
-              <div className="md:col-span-5 bg-white rounded-2xl border border-slate-200 p-4 space-y-3 h-fit">
-                <h2 className="font-bold text-sm text-slate-900 pb-2 border-b border-slate-100">
-                  Group Basket ({session.items.length} items)
+              <div className="md:col-span-5 surface-card rounded-3xl p-5 space-y-3 h-fit">
+                <h2 className="font-display font-semibold text-base text-[#1C1917] pb-3 border-b border-[#F4EFE6] flex items-center gap-2">
+                  <Users className="w-4 h-4 text-[#EA580C]" />
+                  Group Basket ({session.items.length})
                 </h2>
                 {session.items.length === 0 ? (
-                  <p className="text-xs text-slate-400 py-6 text-center">
-                    No dishes added yet. Be the first!
+                  <p className="text-xs text-[#78716C] py-8 text-center">
+                    No dishes added yet — be the first to pick!
                   </p>
                 ) : (
                   <div className="space-y-2">
                     {session.items.map((it) => (
                       <div
                         key={it.id}
-                        className="p-2.5 rounded-xl bg-slate-50 text-xs flex items-center justify-between"
+                        className="p-3 rounded-2xl bg-[#FAF7F2] border border-[#E8E0D5] text-xs flex items-center justify-between gap-2"
                       >
-                        <div>
-                          <div className="font-bold text-slate-800">
-                            {it.participant_name}
-                          </div>
-                          <div className="text-slate-600">
-                            {it.quantity}× {it.dish_name}
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <span className="w-7 h-7 rounded-full bg-[#161412] text-orange-300 font-bold text-[11px] flex items-center justify-center shrink-0">
+                            {it.participant_name.slice(0, 1).toUpperCase()}
+                          </span>
+                          <div className="min-w-0">
+                            <div className="font-bold text-[#1C1917] truncate">
+                              {it.participant_name}
+                            </div>
+                            <div className="text-[#57534E] truncate">
+                              {it.quantity}× {it.dish_name}
+                            </div>
                           </div>
                         </div>
-                        <span className="font-bold text-slate-900">
+                        <span className="font-mono font-bold text-[#1C1917] shrink-0">
                           ₹{it.line_total}
                         </span>
                       </div>
