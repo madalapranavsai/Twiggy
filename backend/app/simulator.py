@@ -1,17 +1,18 @@
 from __future__ import annotations
 
 import asyncio
+import time
 import uuid
 from collections import defaultdict
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.config import settings
 from app import db as db_module
-from app.models import Order, OrderEvent
+from app.models import ApiToken, Order, OrderEvent, User
 
 
 LIFECYCLE_STAGES = [
@@ -135,8 +136,24 @@ async def sync_order_by_elapsed_time(db: AsyncSession, order: Order) -> bool:
     return changed
 
 
+async def prune_expired_tokens_and_eval_users(db: AsyncSession) -> None:
+    """Deletes expired API tokens and eval users older than 7 days to keep DB lean."""
+    now = datetime.now(timezone.utc)
+    await db.execute(
+        delete(ApiToken).where(
+            ApiToken.expires_at.is_not(None),
+            ApiToken.expires_at <= now,
+        )
+    )
+    cutoff = now - timedelta(days=7)
+    await db.execute(
+        delete(User).where(User.kind == "eval", User.created_at <= cutoff)
+    )
+
+
 async def run_simulator_loop(stop_event: asyncio.Event) -> None:
     """Background task advancing active orders through the delivery lifecycle."""
+    last_prune = time.monotonic()
     while not stop_event.is_set():
         try:
             async with db_module.async_session_factory() as db:
@@ -150,6 +167,10 @@ async def run_simulator_loop(stop_event: asyncio.Event) -> None:
                 for order in active_orders:
                     if await sync_order_by_elapsed_time(db, order):
                         any_changed = True
+                if (time.monotonic() - last_prune) >= 3600.0:
+                    await prune_expired_tokens_and_eval_users(db)
+                    last_prune = time.monotonic()
+                    any_changed = True
                 if any_changed:
                     await db.commit()
         except Exception:

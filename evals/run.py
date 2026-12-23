@@ -24,7 +24,6 @@ from typing import Any
 
 ROOT_DIR = Path(__file__).resolve().parents[1]
 BACKEND_DIR = ROOT_DIR / "backend"
-DATA_DIR = ROOT_DIR / "data" / "twiggy_genie_v1"
 RESULTS_PATH = Path(__file__).resolve().parent / "results.json"
 
 if str(BACKEND_DIR) not in sys.path:
@@ -36,7 +35,7 @@ from mcp.client.streamable_http import streamable_http_client
 
 from app import db as db_module
 from app.agent import _parse_mcp_tool_result
-from app.config import settings
+from app.config import DEFAULT_DATA_DIR as DATA_DIR, settings
 from app.guardrails import check_dish_safety
 from app.main import create_app, lifespan
 from app.seed import seed_database

@@ -9,7 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sse_starlette.sse import EventSourceResponse
 
 from app.agent import stream_genie_turn
-from app.auth import get_current_user, get_current_user_and_token
+from app.auth import check_rate_limit, get_current_user, get_current_user_and_token
 from app.db import get_db
 from app.models import ChatMessage, User
 
@@ -33,6 +33,11 @@ async def chat_sse(
       event: tool_call | tool_result | cart | order_status | token | done
     """
     user, raw_token = auth_pair
+    check_rate_limit(
+        f"chat:{user.id}",
+        60,
+        "Chat rate limit exceeded. Please pause a moment before sending more messages.",
+    )
 
     async def event_stream():
         try:
@@ -64,6 +69,11 @@ async def chat_sync(
 ) -> dict:
     """Non-streaming JSON endpoint wrapping the exact same Genie turn (used by evals/run.py)."""
     user, raw_token = auth_pair
+    check_rate_limit(
+        f"chat:{user.id}",
+        60,
+        "Chat rate limit exceeded. Please pause a moment before sending more messages.",
+    )
     done_payload: dict = {}
     async for ev in stream_genie_turn(
         fastapi_app=request.app,

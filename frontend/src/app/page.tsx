@@ -25,7 +25,7 @@ import {
   Clock,
   ArrowUpRight,
 } from "lucide-react";
-import { API_BASE, apiFetch, streamGenieChat } from "@/lib/api";
+import { apiFetch, streamGenieChat, subscribeOrderStream } from "@/lib/api";
 import type {
   Cart,
   ChatMessageItem,
@@ -195,31 +195,23 @@ export default function HomePage() {
 
     refreshAll(token);
 
-    const es = new EventSource(
-      `${API_BASE}/api/orders/stream?token=${encodeURIComponent(token)}`
-    );
-    es.addEventListener("order_status", (ev) => {
-      try {
-        const data = JSON.parse((ev as MessageEvent).data);
-        setMessages((prev) => [
-          ...prev,
-          {
-            id: `ord_ev_${Date.now()}_${Math.random()}`,
-            role: "system_order",
-            content: `${data.restaurant_name} (${data.order_id}): ${data.status.replaceAll("_", " ")} — ${data.note}`,
-            order_event: data,
-          },
-        ]);
-        apiFetch<Order[]>("/api/orders", { token })
-          .then(setOrders)
-          .catch(() => {});
-      } catch {
-        // ignore malformed SSE chunks
-      }
+    const unsubscribe = subscribeOrderStream(token, (data) => {
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: `ord_ev_${Date.now()}_${Math.random()}`,
+          role: "system_order",
+          content: `${data.restaurant_name} (${data.order_id}): ${data.status.replaceAll("_", " ")} — ${data.note}`,
+          order_event: data,
+        },
+      ]);
+      apiFetch<Order[]>("/api/orders", { token })
+        .then(setOrders)
+        .catch(() => {});
     });
 
     return () => {
-      es.close();
+      unsubscribe();
     };
   }, [token, userCity, userDiet, userAllergensKey, refreshAll]);
 

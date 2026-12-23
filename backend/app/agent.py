@@ -21,8 +21,8 @@ from app import db as db_module
 from app.guardrails import is_explicit_affirmative
 from app.models import ChatMessage, OrderPreview, User
 from app.services import (
-    get_contextual_suggestions,
     get_preference_memory,
+    get_time_and_weather_context,
     view_cart,
 )
 
@@ -266,12 +266,11 @@ async def stream_genie_turn(
         }
         return
 
-    # Load history, cart, preference memory, and time/weather context
+    # Load history, cart, preference memory, and lightweight IST/weather context (no extra dish scan)
     async with db_module.async_session_factory() as db:
         history_rows = await _load_recent_history(db, user.id, limit=12)
         cart_now = await view_cart(db, user)
         prefs = await get_preference_memory(db, user)
-        ctx_info = await get_contextual_suggestions(db, user)
         active_preview = await _latest_unconsumed_preview(db, user.id)
         if persist_history:
             db.add(
@@ -285,16 +284,23 @@ async def stream_genie_turn(
             )
             await db.commit()
 
-    # Check if the assistant already gave a high-value (>₹2000) warning in the previous turn
-    last_assistant_msg = next(
-        (m.content for m in reversed(history_rows) if m.role == "assistant"), ""
+    ctx_info = get_time_and_weather_context(user.city)
+
+    # Check structured tool trace (not prose substrings!) to verify user already saw a >₹2,000 warning
+    last_assistant_row = next(
+        (m for m in reversed(history_rows) if m.role == "assistant"), None
     )
-    high_value_already_warned = (
-        "2,000" in last_assistant_msg
-        or "2000" in last_assistant_msg
-        or "high-value" in last_assistant_msg.lower()
-        or "confirm again" in last_assistant_msg.lower()
-    )
+    high_value_already_warned = False
+    if last_assistant_row:
+        for tc in list(last_assistant_row.tool_calls_json or []):
+            res_obj = tc.get("result") or {}
+            if (
+                tc.get("name") == "preview_order"
+                and not tc.get("is_error")
+                and res_obj.get("requires_high_value_confirmation") is True
+            ) or res_obj.get("code") == "HIGH_VALUE_SECOND_CONFIRMATION_REQUIRED":
+                high_value_already_warned = True
+                break
     user_is_affirmative = is_explicit_affirmative(user_message)
 
     system_prompt = _build_system_prompt(user, cart_now.model_dump(), prefs, ctx_info)

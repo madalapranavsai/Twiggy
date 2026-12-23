@@ -76,6 +76,15 @@ async def _load_authenticated_user(db) -> User:
     return user
 
 
+async def _run_user_tool(fn, /, **kwargs):
+    async with db_module.async_session_factory() as db:
+        try:
+            user = await _load_authenticated_user(db)
+            return await fn(db, user, **kwargs)
+        except GuardrailError as err:
+            _raise_tool_error(err)
+
+
 mcp_server = MCPServer(
     name="Twiggy Genie",
     version="1.0.0",
@@ -112,28 +121,22 @@ async def mcp_search_restaurants(
     include_closed: bool = False,
     limit: int = 8,
 ) -> SearchRestaurantsOutput:
-    async with db_module.async_session_factory() as db:
-        try:
-            user = await _load_authenticated_user(db)
-            return await svc_search_restaurants(
-                db,
-                user,
-                query=query,
-                city=city,
-                cuisine=cuisine,
-                veg_only=veg_only,
-                jain_only=jain_only,
-                max_price=max_price,
-                min_rating=min_rating,
-                max_eta_minutes=max_eta_minutes,
-                min_spice=min_spice,
-                max_spice=max_spice,
-                exclude_allergens=exclude_allergens,
-                include_closed=include_closed,
-                limit=limit,
-            )
-        except GuardrailError as err:
-            _raise_tool_error(err)
+    return await _run_user_tool(
+        svc_search_restaurants,
+        query=query,
+        city=city,
+        cuisine=cuisine,
+        veg_only=veg_only,
+        jain_only=jain_only,
+        max_price=max_price,
+        min_rating=min_rating,
+        max_eta_minutes=max_eta_minutes,
+        min_spice=min_spice,
+        max_spice=max_spice,
+        exclude_allergens=exclude_allergens,
+        include_closed=include_closed,
+        limit=limit,
+    )
 
 
 @mcp_server.tool(
@@ -149,19 +152,13 @@ async def mcp_get_menu(
     max_price: int | None = None,
     query: str | None = None,
 ) -> MenuOutput:
-    async with db_module.async_session_factory() as db:
-        try:
-            user = await _load_authenticated_user(db)
-            return await svc_get_menu(
-                db,
-                user,
-                restaurant_id=restaurant_id,
-                only_safe=only_safe,
-                max_price=max_price,
-                query=query,
-            )
-        except GuardrailError as err:
-            _raise_tool_error(err)
+    return await _run_user_tool(
+        svc_get_menu,
+        restaurant_id=restaurant_id,
+        only_safe=only_safe,
+        max_price=max_price,
+        query=query,
+    )
 
 
 @mcp_server.tool(
@@ -178,19 +175,13 @@ async def mcp_add_to_cart(
     replace_cart: bool = False,
     set_quantity: bool = False,
 ) -> CartOut:
-    async with db_module.async_session_factory() as db:
-        try:
-            user = await _load_authenticated_user(db)
-            return await svc_add_to_cart(
-                db,
-                user,
-                dish_id=dish_id,
-                quantity=quantity,
-                replace_cart=replace_cart,
-                set_quantity=set_quantity,
-            )
-        except GuardrailError as err:
-            _raise_tool_error(err)
+    return await _run_user_tool(
+        svc_add_to_cart,
+        dish_id=dish_id,
+        quantity=quantity,
+        replace_cart=replace_cart,
+        set_quantity=set_quantity,
+    )
 
 
 @mcp_server.tool(
@@ -198,12 +189,7 @@ async def mcp_add_to_cart(
     description="Remove a specific dish by dish_id from the authenticated user's cart.",
 )
 async def mcp_remove_from_cart(dish_id: str) -> CartOut:
-    async with db_module.async_session_factory() as db:
-        try:
-            user = await _load_authenticated_user(db)
-            return await svc_remove_from_cart(db, user, dish_id=dish_id)
-        except GuardrailError as err:
-            _raise_tool_error(err)
+    return await _run_user_tool(svc_remove_from_cart, dish_id=dish_id)
 
 
 @mcp_server.tool(
@@ -211,12 +197,7 @@ async def mcp_remove_from_cart(dish_id: str) -> CartOut:
     description="View the authenticated user's current cart, itemized prices, delivery ETA, totals, and budget/safety warnings.",
 )
 async def mcp_view_cart() -> CartOut:
-    async with db_module.async_session_factory() as db:
-        try:
-            user = await _load_authenticated_user(db)
-            return await svc_view_cart(db, user)
-        except GuardrailError as err:
-            _raise_tool_error(err)
+    return await _run_user_tool(svc_view_cart)
 
 
 @mcp_server.tool(
@@ -229,12 +210,7 @@ async def mcp_view_cart() -> CartOut:
 async def mcp_preview_order(
     confirm_high_value: bool = False,
 ) -> PreviewOrderOutput:
-    async with db_module.async_session_factory() as db:
-        try:
-            user = await _load_authenticated_user(db)
-            return await svc_preview_order(db, user, confirm_high_value=confirm_high_value)
-        except GuardrailError as err:
-            _raise_tool_error(err)
+    return await _run_user_tool(svc_preview_order, confirm_high_value=confirm_high_value)
 
 
 @mcp_server.tool(
@@ -249,17 +225,11 @@ async def mcp_place_order(
     confirmation_id: str,
     confirm_high_value: bool = False,
 ) -> OrderOut:
-    async with db_module.async_session_factory() as db:
-        try:
-            user = await _load_authenticated_user(db)
-            return await svc_place_order(
-                db,
-                user,
-                confirmation_id=confirmation_id,
-                confirm_high_value=confirm_high_value,
-            )
-        except GuardrailError as err:
-            _raise_tool_error(err)
+    return await _run_user_tool(
+        svc_place_order,
+        confirmation_id=confirmation_id,
+        confirm_high_value=confirm_high_value,
+    )
 
 
 @mcp_server.tool(
@@ -270,12 +240,7 @@ async def mcp_place_order(
     ),
 )
 async def mcp_track_order(order_id: str | None = None) -> OrderOut:
-    async with db_module.async_session_factory() as db:
-        try:
-            user = await _load_authenticated_user(db)
-            return await svc_track_order(db, user, order_id=order_id)
-        except GuardrailError as err:
-            _raise_tool_error(err)
+    return await _run_user_tool(svc_track_order, order_id=order_id)
 
 
 @mcp_server.tool(
@@ -286,12 +251,7 @@ async def mcp_track_order(order_id: str | None = None) -> OrderOut:
     ),
 )
 async def mcp_cancel_order(order_id: str) -> CancelOrderOutput:
-    async with db_module.async_session_factory() as db:
-        try:
-            user = await _load_authenticated_user(db)
-            return await svc_cancel_order(db, user, order_id=order_id)
-        except GuardrailError as err:
-            _raise_tool_error(err)
+    return await _run_user_tool(svc_cancel_order, order_id=order_id)
 
 
 @mcp_server.tool(
@@ -299,21 +259,19 @@ async def mcp_cancel_order(order_id: str) -> CancelOrderOutput:
     description="Retrieve the authenticated user's past orders and preference memory (favorite restaurants, usual dishes, average spend).",
 )
 async def mcp_get_past_orders(limit: int = 5) -> PastOrdersOutput:
-    async with db_module.async_session_factory() as db:
-        try:
-            user = await _load_authenticated_user(db)
-            prefs = await svc_get_preference_memory(db, user)
-            orders = await svc_list_orders(db, user, limit=max(1, min(limit, 20)))
-            return PastOrdersOutput(
-                order_count=prefs["order_count"],
-                favorite_restaurants=prefs["favorite_restaurants"],
-                favorite_dishes=prefs["favorite_dishes"],
-                average_spend=prefs["average_spend"],
-                usual_prompt=prefs["usual_prompt"],
-                recent_orders=orders,
-            )
-        except GuardrailError as err:
-            _raise_tool_error(err)
+    async def _fetch(db, user: User, *, limit: int) -> PastOrdersOutput:
+        prefs = await svc_get_preference_memory(db, user)
+        orders = await svc_list_orders(db, user, limit=max(1, min(limit, 20)))
+        return PastOrdersOutput(
+            order_count=prefs["order_count"],
+            favorite_restaurants=prefs["favorite_restaurants"],
+            favorite_dishes=prefs["favorite_dishes"],
+            average_spend=prefs["average_spend"],
+            usual_prompt=prefs["usual_prompt"],
+            recent_orders=orders,
+        )
+
+    return await _run_user_tool(_fetch, limit=limit)
 
 
 def create_mcp_runtime() -> tuple[StreamableHTTPSessionManager, "AuthenticatedMcpASGIApp"]:

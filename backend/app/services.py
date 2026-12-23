@@ -7,7 +7,7 @@ import uuid
 from collections import Counter
 from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -618,7 +618,10 @@ async def preview_order(
     confirm_high_value: bool = False,
 ) -> PreviewOrderOutput:
     res = await db.execute(
-        select(Cart).options(selectinload(Cart.items)).where(Cart.user_id == user.id)
+        select(Cart)
+        .options(selectinload(Cart.items))
+        .where(Cart.user_id == user.id)
+        .execution_options(populate_existing=True)
     )
     cart = res.scalar_one_or_none()
     if not cart or not cart.items or not cart.restaurant_id:
@@ -756,7 +759,10 @@ async def place_order(
     # Verify current cart matches preview cart_hash exactly
     cart = (
         await db.execute(
-            select(Cart).options(selectinload(Cart.items)).where(Cart.user_id == user.id)
+            select(Cart)
+            .options(selectinload(Cart.items))
+            .where(Cart.user_id == user.id)
+            .execution_options(populate_existing=True)
         )
     ).scalar_one_or_none()
     if not cart or not cart.items or not cart.restaurant_id:
@@ -820,8 +826,23 @@ async def place_order(
             {"total": preview.total, "threshold": settings.high_value_threshold_inr},
         )
 
-    # Atomic consumption + order creation + cart clear
-    preview.consumed_at = now
+    # Atomic single-use claim prevents concurrent duplicate orders from the same confirmation_id
+    claim = await db.execute(
+        update(OrderPreview)
+        .where(
+            OrderPreview.confirmation_id == preview.confirmation_id,
+            OrderPreview.user_id == user.id,
+            OrderPreview.consumed_at.is_(None),
+        )
+        .values(consumed_at=now)
+    )
+    if claim.rowcount != 1:
+        await db.rollback()
+        raise GuardrailError(
+            "CONFIRMATION_ALREADY_USED",
+            "This confirmation_id has already been used to place an order.",
+        )
+
     order_id = f"ORD-{secrets.token_hex(5).upper()}"
     order = Order(
         id=order_id,
@@ -1078,7 +1099,8 @@ CITY_WEATHER_PROFILES: dict[str, dict[str, str]] = {
 }
 
 
-async def get_contextual_suggestions(db: AsyncSession, user: User) -> dict:
+def get_time_and_weather_context(city: str | None) -> dict:
+    """Pure IST meal-window + city weather lookup with zero DB overhead."""
     ist_now = datetime.now(timezone.utc) + timedelta(hours=5, minutes=30)
     hour = ist_now.hour
     if 5 <= hour < 11:
@@ -1102,11 +1124,29 @@ async def get_contextual_suggestions(db: AsyncSession, user: User) -> dict:
         cuisines = ["Biryani", "Desserts", "Chinese"]
         greeting = "Late-night cravings? Warm comfort food delivered fast."
 
-    weather = CITY_WEATHER_PROFILES.get(user.city, CITY_WEATHER_PROFILES["Bengaluru"])
+    resolved_city = city or "Bengaluru"
+    weather = CITY_WEATHER_PROFILES.get(resolved_city, CITY_WEATHER_PROFILES["Bengaluru"])
+    return {
+        "ist_time": ist_now.strftime("%I:%M %p IST"),
+        "meal_slot": meal_slot,
+        "cuisines": cuisines,
+        "greeting": greeting,
+        "city": resolved_city,
+        "weather": weather,
+    }
+
+
+async def get_contextual_suggestions(
+    db: AsyncSession,
+    user: User,
+    *,
+    prefs: dict | None = None,
+) -> dict:
+    ctx = get_time_and_weather_context(user.city)
     search_res = await search_restaurants(
         db,
         user,
-        cuisine=cuisines[0],
+        cuisine=ctx["cuisines"][0],
         max_price=user.default_budget,
         limit=3,
     )
@@ -1129,15 +1169,15 @@ async def get_contextual_suggestions(db: AsyncSession, user: User) -> dict:
                 }
             )
 
-    prefs = await get_preference_memory(db, user)
+    resolved_prefs = prefs if prefs is not None else await get_preference_memory(db, user)
     return {
-        "ist_time": ist_now.strftime("%I:%M %p IST"),
-        "meal_slot": meal_slot,
-        "greeting": greeting,
-        "city": user.city,
-        "weather": weather,
+        "ist_time": ctx["ist_time"],
+        "meal_slot": ctx["meal_slot"],
+        "greeting": ctx["greeting"],
+        "city": ctx["city"],
+        "weather": ctx["weather"],
         "picks": picks,
-        "usual_prompt": prefs.get("usual_prompt"),
+        "usual_prompt": resolved_prefs.get("usual_prompt"),
     }
 
 
@@ -1290,6 +1330,28 @@ async def merge_group_to_host_cart(db: AsyncSession, host: User, code: str) -> C
     ).scalar_one_or_none()
     if not restaurant or not restaurant.is_open:
         raise GuardrailError("RESTAURANT_CLOSED", "The group order's restaurant is currently closed.")
+
+    # Verify merged dishes against the host's safety profile so merging never bricks checkout
+    dish_ids = list({gi.dish_id for gi in gs.items})
+    dishes = (await db.execute(select(Dish).where(Dish.id.in_(dish_ids)))).scalars().all()
+    dish_map = {d.id: d for d in dishes}
+    for gi in gs.items:
+        dish = dish_map.get(gi.dish_id)
+        if not dish:
+            raise GuardrailError("DISH_NOT_FOUND", f"Dish '{gi.dish_id}' no longer exists.")
+        safety = check_dish_safety(
+            dish_name=dish.name,
+            veg_type=dish.veg_type,
+            jain_friendly=dish.jain_friendly,
+            dish_allergens=list(dish.allergens or []),
+            user_diet=host.diet,
+            user_allergens=list(host.allergens or []),
+        )
+        if not safety.allowed:
+            raise GuardrailError(
+                safety.codes[0],
+                f"{gi.participant_name}'s item conflicts with host safety profile: {' '.join(safety.reasons)}",
+            )
 
     cart = await _get_or_create_cart(db, host.id)
     await db.execute(delete(CartItem).where(CartItem.cart_id == cart.id))

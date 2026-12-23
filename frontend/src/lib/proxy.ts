@@ -21,6 +21,8 @@ export function getBackendOrigin(): string {
   return raw.replace(/\/$/, "");
 }
 
+const MAX_PROXY_BODY_BYTES = 1_048_576; // 1 MB
+
 export async function proxyToBackend(
   req: NextRequest,
   targetPath: string
@@ -28,6 +30,14 @@ export async function proxyToBackend(
   const origin = getBackendOrigin();
   const search = req.nextUrl.search || "";
   const url = `${origin}${targetPath}${search}`;
+
+  const rawLen = Number(req.headers.get("content-length") || 0);
+  if (rawLen > MAX_PROXY_BODY_BYTES) {
+    return new Response(
+      JSON.stringify({ error: "payload_too_large", message: "Request body exceeds 1 MB limit." }),
+      { status: 413, headers: { "content-type": "application/json" } }
+    );
+  }
 
   const headers = new Headers();
   req.headers.forEach((value, key) => {
@@ -39,6 +49,12 @@ export async function proxyToBackend(
   const method = req.method.toUpperCase();
   const hasBody = method !== "GET" && method !== "HEAD";
   const body = hasBody ? await req.arrayBuffer() : undefined;
+  if (body && body.byteLength > MAX_PROXY_BODY_BYTES) {
+    return new Response(
+      JSON.stringify({ error: "payload_too_large", message: "Request body exceeds 1 MB limit." }),
+      { status: 413, headers: { "content-type": "application/json" } }
+    );
+  }
 
   let upstream: Response;
   try {

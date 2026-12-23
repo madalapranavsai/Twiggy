@@ -9,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sse_starlette.sse import EventSourceResponse
 
 from app.auth import get_current_user
+from app.config import get_city_defaults
 from app.db import get_db
 from app.guardrails import GuardrailError
 from app.models import Order, User
@@ -318,15 +319,16 @@ async def api_get_group_menu(
     """Public menu for friends joining a group order via shared link, with live guardrail flags."""
     try:
         gs = await get_group_session(db, code)
+        city, lat, lng, addr = get_city_defaults(gs.city)
         guest = User(
             id="guest",
             email="guest@twiggy.in",
             name="Guest",
             password_hash="",
-            address="",
-            city=gs.city,
-            lat=12.9716,
-            lng=77.5946,
+            address=addr,
+            city=city,
+            lat=lat,
+            lng=lng,
             diet=diet,
             allergens=[a.strip() for a in allergens.split(",") if a.strip()],
             default_budget=1000,

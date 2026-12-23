@@ -8,6 +8,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth import (
     check_eval_rate_limit,
+    check_rate_limit,
+    get_client_ip,
     get_current_user,
     hash_password,
     issue_token,
@@ -33,7 +35,16 @@ router = APIRouter(prefix="/api", tags=["auth"])
 
 
 @router.post("/auth/signup", response_model=AuthResponse)
-async def signup(body: SignupRequest, db: AsyncSession = Depends(get_db)) -> AuthResponse:
+async def signup(
+    body: SignupRequest,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+) -> AuthResponse:
+    check_rate_limit(
+        f"signup:{get_client_ip(request)}",
+        15,
+        "Too many signup attempts. Please retry shortly.",
+    )
     email = body.email.strip().lower()
     existing = (await db.execute(select(User).where(User.email == email))).scalar_one_or_none()
     if existing:
@@ -63,7 +74,16 @@ async def signup(body: SignupRequest, db: AsyncSession = Depends(get_db)) -> Aut
 
 
 @router.post("/auth/login", response_model=AuthResponse)
-async def login(body: LoginRequest, db: AsyncSession = Depends(get_db)) -> AuthResponse:
+async def login(
+    body: LoginRequest,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+) -> AuthResponse:
+    check_rate_limit(
+        f"login:{get_client_ip(request)}",
+        20,
+        "Too many login attempts. Please retry shortly.",
+    )
     email = body.email.strip().lower()
     user = (await db.execute(select(User).where(User.email == email))).scalar_one_or_none()
     if not user or not verify_password(body.password, user.password_hash):
@@ -97,7 +117,7 @@ async def create_eval_token(
     creates a fresh isolated user with that profile and returns {"token": "..."}
     usable as the MCP Bearer token.
     """
-    client_ip = request.client.host if request.client else "unknown"
+    client_ip = get_client_ip(request)
     check_eval_rate_limit(client_ip)
 
     city, def_lat, def_lng, def_addr = get_city_defaults(body.city)

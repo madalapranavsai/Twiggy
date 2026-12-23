@@ -20,8 +20,10 @@ from app.models import ApiToken, User
 
 ph = PasswordHasher()
 
-# Simple in-memory sliding-window rate limiter for POST /api/eval/token
-_eval_rate_buckets: dict[str, deque[float]] = defaultdict(deque)
+# Sliding-window in-memory rate-limit buckets keyed by "<scope>:<client>"
+_rate_buckets: dict[str, deque[float]] = defaultdict(deque)
+# Kept as alias for backwards compatibility in tests
+_eval_rate_buckets = _rate_buckets
 
 
 def hash_password(password: str) -> str:
@@ -47,18 +49,43 @@ def hash_token(raw_token: str) -> str:
     return hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
 
 
-def check_eval_rate_limit(client_key: str) -> None:
+def get_client_ip(request: Request) -> str:
+    forwarded = request.headers.get("x-forwarded-for")
+    if forwarded:
+        first = forwarded.split(",")[0].strip()
+        if first:
+            return first
+    return request.client.host if request.client else "unknown"
+
+
+def check_rate_limit(
+    bucket_key: str,
+    limit_per_min: int,
+    detail: str = "Rate limit exceeded. Please retry shortly.",
+) -> None:
     now = time.monotonic()
     window = 60.0
-    bucket = _eval_rate_buckets[client_key]
-    while bucket and (now - bucket[0]) > window:
-        bucket.popleft()
-    if len(bucket) >= settings.eval_token_rate_limit_per_min:
-        raise HTTPException(
-            status_code=429,
-            detail="Rate limit exceeded for /api/eval/token. Please retry shortly.",
-        )
+    bucket = _rate_buckets.get(bucket_key)
+    if bucket is not None:
+        while bucket and (now - bucket[0]) > window:
+            bucket.popleft()
+        if not bucket:
+            _rate_buckets.pop(bucket_key, None)
+            bucket = None
+    if bucket is None:
+        bucket = deque()
+        _rate_buckets[bucket_key] = bucket
+    if len(bucket) >= limit_per_min:
+        raise HTTPException(status_code=429, detail=detail)
     bucket.append(now)
+
+
+def check_eval_rate_limit(client_key: str) -> None:
+    check_rate_limit(
+        client_key,
+        settings.eval_token_rate_limit_per_min,
+        "Rate limit exceeded for /api/eval/token. Please retry shortly.",
+    )
 
 
 async def issue_token(
@@ -111,10 +138,9 @@ def extract_bearer_token(authorization: str | None) -> str | None:
 
 async def get_current_user(
     authorization: str | None = Header(default=None),
-    token: str | None = None,
     db: AsyncSession = Depends(get_db),
 ) -> User:
-    raw = extract_bearer_token(authorization) or token
+    raw = extract_bearer_token(authorization)
     if not raw:
         raise HTTPException(status_code=401, detail="Missing Authorization Bearer token")
     user = await resolve_user_from_token(db, raw)
@@ -124,11 +150,10 @@ async def get_current_user(
 
 
 async def get_current_user_and_token(
-    request: Request,
     authorization: str | None = Header(default=None),
     db: AsyncSession = Depends(get_db),
 ) -> tuple[User, str]:
-    raw = extract_bearer_token(authorization) or request.query_params.get("token")
+    raw = extract_bearer_token(authorization)
     if not raw:
         raise HTTPException(status_code=401, detail="Missing Authorization Bearer token")
     user = await resolve_user_from_token(db, raw)

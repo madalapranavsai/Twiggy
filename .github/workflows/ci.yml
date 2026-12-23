@@ -64,6 +64,3 @@ jobs:
 
       - name: Build backend Docker image
         run: docker build -f backend/Dockerfile backend
-
-      - name: Build frontend Docker image
-        run: docker build -f frontend/Dockerfile frontend

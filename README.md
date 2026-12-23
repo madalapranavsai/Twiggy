@@ -129,15 +129,15 @@ Open [http://localhost:3000](http://localhost:3000) and click **1-Click Demo Log
 
 ---
 
-## Testing (`pytest` — 93% Backend Coverage)
+## Testing (`pytest` — 94% Backend Coverage)
 
-52 automated tests covering the full diet & allergen matrices, prompt-injection sanitization across all 8 injected restaurants, Haversine ETA & search filters, closed-restaurant blocking, order lifecycle & cancel rules, group order guardrails, Neon/Supabase Postgres URL normalization, Streamable HTTP `/mcp` confirmation security (missing, expired, reused, stale `cart_hash`, cross-user hijack, and >₹2,000 high-value confirmation), and deterministic **mocked-Gemini end-to-end Genie agent & SSE tests** (98% coverage on `app/agent.py`, verifying code-level premature-order & >₹2,000 double-confirmation gates without external LLM calls):
+58 automated tests covering the full diet & allergen matrices, prompt-injection sanitization across all 8 injected restaurants, Haversine ETA & search filters, closed-restaurant blocking, order lifecycle & cancel rules, concurrent `place_order` race protection, live `/api/orders/stream` SSE push, group order guardrails, Neon/Supabase Postgres URL normalization, Streamable HTTP `/mcp` confirmation security (missing, expired, reused, stale `cart_hash`, cross-user hijack, and >₹2,000 high-value confirmation), and deterministic **mocked-Gemini end-to-end Genie agent & SSE tests** (98% coverage on `app/agent.py` and `app/mcp_server.py`):
 
 ```bash
 cd backend
 .venv/bin/pytest -v --cov=app --cov-report=term-missing --cov-fail-under=90
 ```
-Result: **52 passed · 93% total coverage** (enforced at `>=90%` in [`.github/workflows/ci.yml`](./.github/workflows/ci.yml)).
+Result: **58 passed · 94.26% total coverage** (enforced at `>=90%` in [`.github/workflows/ci.yml`](./.github/workflows/ci.yml)).
 
 ---
 
@@ -195,33 +195,14 @@ Create a free PostgreSQL database on **Supabase** or **Neon** and copy the conne
    - `DATABASE_URL` = your **Neon** or **Supabase** PostgreSQL connection string
    - `GEMINI_API_KEY` = your Google Gemini API key
 3. Render builds `backend/Dockerfile`, verifies `/health`, and gives you `https://twiggy-genie-api.onrender.com`.
-4. *(Optional — keep free Render awake 24/7 through Jan 31)*: In GitHub repo **Settings → Secrets and variables → Actions → Variables**, add `LIVE_BACKEND_URL=https://twiggy-genie-api.onrender.com` — [`.github/workflows/keepalive.yml`](./.github/workflows/keepalive.yml) automatically pings `/health` every 10 minutes!
-
-*(Prefer **Railway** or **Fly.io** instead of Render? [`railway.toml`](./railway.toml) and [`fly.toml`](./fly.toml) are also ready out of the box!)*
+4. *(Keep free Render awake 24/7 through Jan 31)*: In GitHub repo **Settings → Secrets and variables → Actions → Variables**, add `LIVE_BACKEND_URL=https://twiggy-genie-api.onrender.com` — [`.github/workflows/keepalive.yml`](./.github/workflows/keepalive.yml) automatically pings `/health` every 10 minutes!
 
 #### 2. Deploy Frontend on Vercel (Single Public URL!)
 1. Import the GitHub repo in [vercel.com](https://vercel.com) and set **Root Directory** to `frontend`.
 2. Add one environment variable:
-   - `BACKEND_URL` = `https://twiggy-genie-api.onrender.com` (your Render / Railway / Fly backend URL)
+   - `BACKEND_URL` = `https://twiggy-genie-api.onrender.com` (your Render backend URL)
    - *(Leave `NEXT_PUBLIC_API_URL` empty so the built-in Next.js streaming Route Handlers at `/api/[...path]`, `/mcp`, and `/health` proxy transparently from your single `https://your-app.vercel.app` URL!)*
 3. Deploy — your single live URL `https://your-app.vercel.app` now handles UI, `/api/eval/token`, and `/mcp`!
-
----
-
-### Option B — All-in-One Vercel Services (Beta)
-The root [`vercel.json`](./vercel.json) configures **Vercel Services** (Beta) to deploy both `frontend/` (Next.js) and `backend/` (FastAPI) in one Vercel project:
-1. Import the repo root in Vercel (Root Directory `.`).
-2. Set `DATABASE_URL`, `GEMINI_API_KEY`, and `CORS_ORIGINS=*`.
-3. Deploy with `vercel --prod`.
-
----
-
-### Option C — Full Local Production Stack (Docker Compose + Postgres 16)
-```bash
-export GEMINI_API_KEY="AIza..."
-docker compose up --build
-# Open http://localhost:3000 (UI + /api/* + /mcp backed by Postgres 16)
-```
 
 ---
 
@@ -235,8 +216,8 @@ This verifies `/health` (120 restaurants + 3,000 dishes seeded), `/` UI HTML, `4
 
 ### CI/CD Gate
 [`.github/workflows/ci.yml`](./.github/workflows/ci.yml) runs on every push/PR:
-1. `pytest --cov=app` (backend unit, guardrail, commerce, deploy-readiness, and Streamable HTTP MCP tests)
+1. `pytest --cov=app --cov-fail-under=90` (backend unit, guardrail, commerce, concurrency, SSE, and Streamable HTTP MCP tests)
 2. `npm run typecheck && npm run build` (Next.js 16 / React 19 production build)
-3. Docker build verification for both `backend/Dockerfile` and `frontend/Dockerfile`
+3. Docker build verification for `backend/Dockerfile`
 
 See [ARCHITECTURE.md](./ARCHITECTURE.md) for the full system design, data model, confirmation-ID rationale, and guardrail architecture.

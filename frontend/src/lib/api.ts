@@ -132,3 +132,71 @@ export async function streamGenieChat(
     }
   }
 }
+
+/**
+ * Authenticated SSE subscriber using Authorization: Bearer header instead of
+ * EventSource query-string tokens (prevents token leakage in proxy/browser logs).
+ */
+export function subscribeOrderStream(
+  token: string,
+  onOrderStatus: (data: {
+    order_id: string;
+    restaurant_name: string;
+    status: string;
+    note: string;
+    remaining_eta_minutes: number;
+    timestamp: string;
+  }) => void
+): () => void {
+  const controller = new AbortController();
+
+  (async () => {
+    while (!controller.signal.aborted) {
+      try {
+        const res = await fetch(`${API_BASE}/api/orders/stream`, {
+          method: "GET",
+          headers: {
+            Authorization: `Bearer ${token}`,
+            Accept: "text/event-stream",
+          },
+          signal: controller.signal,
+        });
+        if (!res.ok || !res.body) break;
+
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = "";
+
+        while (!controller.signal.aborted) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          const blocks = buffer.split(/\r?\n\r?\n/);
+          buffer = blocks.pop() || "";
+
+          for (const block of blocks) {
+            let evName = "message";
+            const dataLines: string[] = [];
+            for (const line of block.split(/\r?\n/)) {
+              if (line.startsWith("event:")) evName = line.slice(6).trim();
+              else if (line.startsWith("data:")) dataLines.push(line.slice(5).trim());
+            }
+            if (evName === "order_status" && dataLines.length > 0) {
+              try {
+                onOrderStatus(JSON.parse(dataLines.join("\n")));
+              } catch {
+                // ignore malformed SSE JSON
+              }
+            }
+          }
+        }
+      } catch {
+        if (controller.signal.aborted) break;
+      }
+      // Brief pause before reconnect
+      await new Promise((r) => setTimeout(r, 3000));
+    }
+  })();
+
+  return () => controller.abort();
+}
