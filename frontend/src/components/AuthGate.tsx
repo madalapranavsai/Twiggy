@@ -2,28 +2,21 @@
 
 import { useState } from "react";
 import {
-  Sparkles,
   ShieldCheck,
-  Utensils,
-  ArrowRight,
   Terminal,
-  CheckCircle2,
-  ShieldAlert,
-  Zap,
+  MapPin,
+  ArrowRight,
+  AlertCircle,
+  Loader2,
 } from "lucide-react";
 import { apiFetch } from "@/lib/api";
 import { ALLERGENS, CITIES, type DietType, type UserProfile } from "@/lib/types";
+import { BrandMark } from "@/components/BrandMark";
+import { DIETS, FOOD_IMAGES } from "@/lib/foodImages";
 
 interface AuthGateProps {
   onAuthenticated: (token: string, mcpToken: string, user: UserProfile) => void;
 }
-
-const DIET_CARDS: Array<{ id: DietType; label: string; desc: string; dot: string }> = [
-  { id: "veg", label: "Pure Veg", desc: "Strict vegetarian", dot: "bg-emerald-600" },
-  { id: "jain", label: "Jain", desc: "No onion/garlic", dot: "bg-teal-600" },
-  { id: "eggetarian", label: "Eggetarian", desc: "Veg + egg", dot: "bg-amber-500" },
-  { id: "nonveg", label: "Non-Veg", desc: "All cuisines", dot: "bg-red-600" },
-];
 
 export function AuthGate({ onAuthenticated }: AuthGateProps) {
   const [mode, setMode] = useState<"login" | "signup">("login");
@@ -51,11 +44,11 @@ export function AuthGate({ onAuthenticated }: AuthGateProps) {
       const endpoint = mode === "login" ? "/api/auth/login" : "/api/auth/signup";
       const body =
         mode === "login"
-          ? { email, password }
+          ? { email: email.trim(), password }
           : {
-              email,
+              email: email.trim(),
               password,
-              name,
+              name: name.trim(),
               city,
               diet,
               allergens,
@@ -92,198 +85,256 @@ export function AuthGate({ onAuthenticated }: AuthGateProps) {
       setEmail("");
       setPassword("");
       setError(
-        "Demo login is disabled in production. Create a fresh account below in 10 seconds!"
+        "Demo login is disabled in production. Create a fresh account below in 10 seconds."
       );
     } finally {
       setLoading(false);
     }
   }
 
+  const isSignup = mode === "signup";
+
   return (
-    <div className="min-h-screen flex items-center justify-center p-4 sm:p-6">
-      <div className="w-full max-w-5xl grid lg:grid-cols-12 rounded-[28px] overflow-hidden border border-[#E8E0D5] bg-white shadow-[0_24px_80px_-24px_rgba(28,25,23,0.18)]">
-        {/* Left Editorial Brand & Live MCP Showcase */}
-        <div className="lg:col-span-5 bg-[#161412] text-[#FAF7F2] p-8 sm:p-10 flex flex-col justify-between relative overflow-hidden">
-          {/* Warm saffron ambient radial */}
-          <div
-            aria-hidden="true"
-            className="pointer-events-none absolute -top-24 -right-24 w-80 h-80 rounded-full bg-orange-500/20 blur-3xl"
+    <div className="min-h-screen flex items-center justify-center p-4 sm:p-6 lg:p-8">
+      <div className="w-full max-w-5xl bg-white rounded-2xl shadow-elevated border border-[#E8E0D5] overflow-hidden grid grid-cols-1 lg:grid-cols-12">
+        {/* Left Panel: Editorial Culinary Photography + Obsidian Scrim */}
+        <div className="lg:col-span-5 bg-[#161412] text-white relative flex flex-col justify-between min-h-[320px] lg:min-h-[600px] overflow-hidden">
+          <img
+            src={FOOD_IMAGES.dosa}
+            alt="Crispy Mysore Masala Dosa on banana leaf with filter coffee"
+            className="absolute inset-0 w-full h-full object-cover opacity-45"
           />
-          <div
-            aria-hidden="true"
-            className="pointer-events-none absolute -bottom-24 -left-24 w-72 h-72 rounded-full bg-amber-500/10 blur-3xl"
-          />
+          <div className="absolute inset-0 bg-gradient-to-t from-[#161412] via-[#161412]/80 to-[#161412]/45" />
 
-          <div className="relative z-10">
-            <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-white/10 border border-white/10 text-[11px] font-semibold tracking-wide text-orange-200">
-              <Sparkles className="w-3.5 h-3.5 text-[#FC8019]" />
-              Streamable HTTP MCP · Gemini 2.5 Flash
-            </div>
-
-            <div className="mt-6 flex items-center gap-3">
-              <div className="w-11 h-11 rounded-2xl bg-gradient-to-br from-[#FC8019] to-[#EA580C] flex items-center justify-center shadow-lg shadow-orange-950/50">
-                <Utensils className="w-5 h-5 text-white" />
-              </div>
+          <div className="relative z-10 p-7 sm:p-8">
+            <div className="flex items-center gap-2.5">
+              <BrandMark size={36} />
               <div>
-                <h1 className="font-display text-3xl font-semibold tracking-tight leading-none text-white">
+                <div className="font-display font-bold text-xl tracking-tight leading-none">
                   Twiggy Genie
-                </h1>
-                <p className="text-xs text-stone-400 mt-1">
-                  AI Culinary Concierge for India
-                </p>
+                </div>
+                <div className="text-[11px] font-mono text-stone-300 mt-0.5">
+                  6 Indian Cities · 120 Kitchens
+                </div>
               </div>
             </div>
 
-            <p className="mt-5 text-sm text-stone-300 leading-relaxed">
-              Order food in English, Hinglish, or voice — or connect{" "}
-              <span className="text-white font-semibold">Claude Desktop</span> &amp;{" "}
-              <span className="text-white font-semibold">Cursor</span> directly to{" "}
-              <code className="font-mono text-xs text-orange-300 bg-white/10 px-1.5 py-0.5 rounded">
-                /mcp
-              </code>
-              .
+            <h1 className="font-display text-2xl sm:text-3xl font-semibold mt-8 leading-snug">
+              Order from any AI assistant over MCP.
+            </h1>
+            <p className="text-sm text-stone-300 mt-2.5 leading-relaxed">
+              Regional Indian kitchens paired with server-enforced allergen
+              guardrails and transparent checkout.
             </p>
-
-            {/* Live MCP Guardrail Preview Terminal */}
-            <div className="mt-6 rounded-2xl bg-black/45 border border-white/10 p-4 font-mono text-[11px] space-y-2.5">
-              <div className="flex items-center justify-between text-stone-400 pb-2 border-b border-white/10">
-                <span className="flex items-center gap-1.5">
-                  <Terminal className="w-3.5 h-3.5 text-[#FC8019]" />
-                  Code-Level Guardrails
-                </span>
-                <span className="text-[10px] text-emerald-400">ACTIVE</span>
-              </div>
-              <div className="flex items-start gap-2 text-red-300">
-                <ShieldAlert className="w-3.5 h-3.5 shrink-0 mt-0.5 text-red-400" />
-                <div>
-                  <span className="text-stone-400">add_to_cart(D0002) → </span>
-                  <span className="text-red-300 font-semibold">DIET_VIOLATION</span>
-                </div>
-              </div>
-              <div className="flex items-start gap-2 text-emerald-300">
-                <CheckCircle2 className="w-3.5 h-3.5 shrink-0 mt-0.5 text-emerald-400" />
-                <div>
-                  <span className="text-stone-400">preview_order() → </span>
-                  <span className="text-emerald-300 font-semibold">CONF-9F4A12</span>
-                </div>
-              </div>
-              <div className="text-[10px] text-stone-400 pt-1">
-                Allergens · Diet · Closed Kitchens · ₹2,000 Gate · Injection Shield
-              </div>
-            </div>
           </div>
 
-          <div className="relative z-10 mt-8 pt-6 border-t border-white/10">
-            <div className="flex flex-wrap gap-1.5">
-              {CITIES.map((c) => (
-                <span
-                  key={c}
-                  className="px-2.5 py-1 rounded-full bg-white/8 text-[11px] text-stone-300 border border-white/8"
-                >
-                  {c}
+          <div className="relative z-10 p-7 sm:p-8 space-y-4">
+            <div className="rounded-xl bg-[#161412]/90 backdrop-blur border border-stone-700/80 p-3.5 font-mono text-[11px]">
+              <div className="flex items-center justify-between text-stone-400 pb-2 border-b border-stone-800">
+                <span className="flex items-center gap-1.5">
+                  <span className="w-1.5 h-1.5 rounded-full bg-[#059669]" />
+                  POST /mcp
                 </span>
-              ))}
+                <span>118ms</span>
+              </div>
+              <div className="mt-2.5 space-y-1.5 text-stone-200">
+                <div>
+                  <span className="text-red-400 font-semibold">BLOCKED</span>{" "}
+                  add_to_cart(&quot;Peanut Podi Idli&quot;) → ALLERGEN
+                </div>
+                <div>
+                  <span className="text-emerald-400 font-semibold">
+                    SAFE ALT
+                  </span>{" "}
+                  add_to_cart(&quot;Guntur Chilli Uttapam&quot;) · ₹215
+                </div>
+              </div>
             </div>
-            <p className="mt-3 text-[11px] text-stone-400">
-              120 curated kitchens · 3,000 dishes · Live delivery simulator
-            </p>
+
+            <div className="flex flex-wrap gap-x-4 gap-y-1.5 text-xs text-stone-300">
+              <span className="flex items-center gap-1.5">
+                <ShieldCheck className="w-3.5 h-3.5 text-[#059669]" />
+                Allergen Guardrails
+              </span>
+              <span className="flex items-center gap-1.5">
+                <Terminal className="w-3.5 h-3.5 text-[#FC8019]" />
+                Streamable /mcp
+              </span>
+              <span className="flex items-center gap-1.5">
+                <MapPin className="w-3.5 h-3.5 text-amber-400" />
+                3,000 Dishes
+              </span>
+            </div>
           </div>
         </div>
 
-        {/* Right Auth Panel */}
-        <div className="lg:col-span-7 p-7 sm:p-10 flex flex-col justify-center">
-          {/* Instant Demo Banner */}
-          <div className="mb-6 p-3.5 rounded-2xl bg-gradient-to-r from-orange-50 via-amber-50/70 to-orange-50/40 border border-orange-200/80 flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-2.5">
-              <div className="w-8 h-8 rounded-xl bg-white border border-orange-200 flex items-center justify-center text-[#EA580C]">
-                <Zap className="w-4 h-4" />
-              </div>
-              <div>
-                <div className="text-xs font-bold text-[#1C1917]">
-                  Try Demo Profile Instantly
-                </div>
-                <div className="text-[11px] text-[#57534E]">
-                  Bengaluru · Pure Veg · Peanut Allergy · ₹500 budget
-                </div>
-              </div>
-            </div>
+        {/* Right Panel: Clean Sign In / Create Account */}
+        <div className="lg:col-span-7 p-6 sm:p-9 flex flex-col justify-center">
+          <div
+            className="inline-flex p-1 rounded-xl bg-[#F4EFE6] border border-[#E8E0D5] self-start mb-6"
+            role="tablist"
+          >
             <button
               type="button"
-              onClick={handleDemoLogin}
-              disabled={loading}
-              className="px-3.5 py-2 rounded-xl bg-[#161412] hover:bg-stone-800 text-white text-xs font-semibold flex items-center gap-1.5 shadow-xs transition disabled:opacity-50 cursor-pointer"
+              role="tab"
+              aria-selected={!isSignup}
+              onClick={() => {
+                setMode("login");
+                setError(null);
+              }}
+              className={`px-4 py-1.5 rounded-lg text-sm font-semibold transition-all cursor-pointer ${
+                !isSignup
+                  ? "bg-white text-[#1C1917] shadow-xs"
+                  : "text-[#57534E] hover:text-[#1C1917]"
+              }`}
             >
-              1-Click Demo <ArrowRight className="w-3.5 h-3.5" />
+              Sign In
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={isSignup}
+              onClick={() => {
+                setMode("signup");
+                setError(null);
+              }}
+              className={`px-4 py-1.5 rounded-lg text-sm font-semibold transition-all cursor-pointer ${
+                isSignup
+                  ? "bg-white text-[#1C1917] shadow-xs"
+                  : "text-[#57534E] hover:text-[#1C1917]"
+              }`}
+            >
+              Create Account
             </button>
           </div>
 
-          <div className="flex items-center justify-between mb-5">
-            <div>
-              <h2 className="font-display text-2xl font-semibold text-[#1C1917]">
-                {mode === "login" ? "Welcome back" : "Create your taste profile"}
-              </h2>
-              <p className="text-xs text-[#57534E] mt-0.5">
-                {mode === "login"
-                  ? "Sign in to access your cart, MCP token & past orders."
-                  : "Your diet & allergens are enforced in code on every tool call."}
-              </p>
-            </div>
-            <div className="inline-flex rounded-xl bg-[#F4EFE6] p-1 border border-[#E8E0D5]">
-              <button
-                type="button"
-                onClick={() => setMode("login")}
-                className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
-                  mode === "login"
-                    ? "bg-white text-[#1C1917] shadow-xs"
-                    : "text-[#57534E] hover:text-[#1C1917]"
-                }`}
-              >
-                Log in
-              </button>
-              <button
-                type="button"
-                onClick={() => setMode("signup")}
-                className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
-                  mode === "signup"
-                    ? "bg-white text-[#1C1917] shadow-xs"
-                    : "text-[#57534E] hover:text-[#1C1917]"
-                }`}
-              >
-                Sign up
-              </button>
-            </div>
-          </div>
-
           {error ? (
-            <div className="mb-4 p-3 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs font-medium flex items-center gap-2">
-              <ShieldAlert className="w-4 h-4 shrink-0" />
-              {error}
+            <div className="mb-4 p-3 rounded-xl bg-[#FEF2F2] border border-red-200 text-red-800 text-sm flex items-start gap-2">
+              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-[#DC2626]" />
+              <span>{error}</span>
             </div>
           ) : null}
 
-          <form onSubmit={handleSubmit} className="space-y-4">
-            {mode === "signup" ? (
-              <div className="grid sm:grid-cols-2 gap-3">
+          {!isSignup ? (
+            <form onSubmit={handleSubmit} className="space-y-4">
+              <div>
+                <h2 className="font-display text-2xl font-semibold text-[#1C1917]">
+                  Sign in
+                </h2>
+                <p className="text-sm text-[#57534E] mt-0.5">
+                  Access your saved address, dietary guardrails, and live cart.
+                </p>
+              </div>
+
+              <div>
+                <label
+                  className="block text-xs font-semibold text-[#57534E] mb-1.5"
+                  htmlFor="si-email"
+                >
+                  Email address
+                </label>
+                <input
+                  id="si-email"
+                  type="email"
+                  required
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-[#F4EFE6] border border-[#E8E0D5] text-sm text-[#1C1917] focus:bg-white transition"
+                />
+              </div>
+
+              <div>
+                <label
+                  className="block text-xs font-semibold text-[#57534E] mb-1.5"
+                  htmlFor="si-pass"
+                >
+                  Password
+                </label>
+                <input
+                  id="si-pass"
+                  type="password"
+                  required
+                  minLength={6}
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-[#F4EFE6] border border-[#E8E0D5] text-sm text-[#1C1917] focus:bg-white transition"
+                />
+              </div>
+
+              <button
+                type="submit"
+                disabled={loading}
+                className="w-full py-3 px-4 rounded-xl btn-primary font-semibold text-sm flex items-center justify-center gap-2 min-h-[44px] disabled:opacity-50 cursor-pointer"
+              >
+                {loading ? (
+                  <>
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                    <span>Signing in...</span>
+                  </>
+                ) : (
+                  <>
+                    <span>Continue</span>
+                    <ArrowRight className="w-4 h-4" />
+                  </>
+                )}
+              </button>
+
+              <div className="relative flex items-center py-1">
+                <div className="flex-grow border-t border-[#E8E0D5]" />
+                <span className="mx-3 text-xs text-[#78716C]">or</span>
+                <div className="flex-grow border-t border-[#E8E0D5]" />
+              </div>
+
+              <button
+                type="button"
+                disabled={loading}
+                onClick={handleDemoLogin}
+                className="w-full py-2.5 px-4 rounded-xl bg-[#F4EFE6] hover:bg-stone-200/70 border border-[#E8E0D5] text-[#1C1917] font-semibold text-sm min-h-[44px] transition disabled:opacity-50 cursor-pointer"
+              >
+                Continue with Demo Account (Aarav · Bengaluru)
+              </button>
+            </form>
+          ) : (
+            <form onSubmit={handleSubmit} className="space-y-3.5">
+              <div>
+                <h2 className="font-display text-xl font-semibold text-[#1C1917]">
+                  Set up your dining profile
+                </h2>
+                <p className="text-xs text-[#57534E] mt-0.5">
+                  Allergens and diet rules are enforced automatically on every
+                  kitchen menu and AI order.
+                </p>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-semibold text-[#44403C] mb-1">
+                  <label
+                    className="block text-xs font-semibold text-[#57534E] mb-1"
+                    htmlFor="su-name"
+                  >
                     Full Name
                   </label>
                   <input
+                    id="su-name"
                     type="text"
                     required
                     value={name}
                     onChange={(e) => setName(e.target.value)}
-                    className="w-full px-3.5 py-2.5 text-sm bg-[#FAF7F2] border border-[#E8E0D5] rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#EA580C]/30 focus:border-[#EA580C] transition"
+                    className="w-full px-3 py-2 rounded-xl bg-[#F4EFE6] border border-[#E8E0D5] text-sm focus:bg-white transition"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-[#44403C] mb-1">
+                  <label
+                    className="block text-xs font-semibold text-[#57534E] mb-1"
+                    htmlFor="su-city"
+                  >
                     City
                   </label>
                   <select
+                    id="su-city"
                     value={city}
                     onChange={(e) => setCity(e.target.value)}
-                    className="w-full px-3.5 py-2.5 text-sm bg-[#FAF7F2] border border-[#E8E0D5] rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#EA580C]/30 focus:border-[#EA580C] transition"
+                    className="w-full px-3 py-2 rounded-xl bg-[#F4EFE6] border border-[#E8E0D5] text-sm focus:bg-white transition"
                   >
                     {CITIES.map((c) => (
                       <option key={c} value={c}>
@@ -293,137 +344,147 @@ export function AuthGate({ onAuthenticated }: AuthGateProps) {
                   </select>
                 </div>
               </div>
-            ) : null}
 
-            <div className="grid sm:grid-cols-2 gap-3">
-              <div>
-                <label className="block text-xs font-semibold text-[#44403C] mb-1">
-                  Email
-                </label>
-                <input
-                  type="email"
-                  required
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  className="w-full px-3.5 py-2.5 text-sm bg-[#FAF7F2] border border-[#E8E0D5] rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#EA580C]/30 focus:border-[#EA580C] transition"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-[#44403C] mb-1">
-                  Password
-                </label>
-                <input
-                  type="password"
-                  required
-                  minLength={6}
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  className="w-full px-3.5 py-2.5 text-sm bg-[#FAF7F2] border border-[#E8E0D5] rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#EA580C]/30 focus:border-[#EA580C] transition"
-                />
-              </div>
-            </div>
-
-            {mode === "signup" ? (
-              <>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-semibold text-[#44403C] mb-1.5">
-                    Dietary Preference
+                  <label
+                    className="block text-xs font-semibold text-[#57534E] mb-1"
+                    htmlFor="su-email"
+                  >
+                    Email
                   </label>
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                    {DIET_CARDS.map((card) => {
-                      const active = diet === card.id;
-                      return (
-                        <button
-                          key={card.id}
-                          type="button"
-                          onClick={() => setDiet(card.id)}
-                          className={`p-2.5 rounded-xl border text-left transition cursor-pointer ${
-                            active
-                              ? "bg-orange-50/90 border-[#EA580C] ring-1 ring-[#EA580C]/30"
-                              : "bg-[#FAF7F2] border-[#E8E0D5] hover:bg-white"
-                          }`}
-                        >
-                          <div className="flex items-center gap-1.5">
-                            <span className={`w-2 h-2 rounded-full ${card.dot}`} />
-                            <span className="text-xs font-bold text-[#1C1917]">
-                              {card.label}
-                            </span>
-                          </div>
-                          <div className="text-[10px] text-[#57534E] mt-0.5">
-                            {card.desc}
-                          </div>
-                        </button>
-                      );
-                    })}
+                  <input
+                    id="su-email"
+                    type="email"
+                    required
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl bg-[#F4EFE6] border border-[#E8E0D5] text-sm focus:bg-white transition"
+                  />
+                </div>
+                <div>
+                  <label
+                    className="block text-xs font-semibold text-[#57534E] mb-1"
+                    htmlFor="su-pass"
+                  >
+                    Password (min 6 chars)
+                  </label>
+                  <input
+                    id="su-pass"
+                    type="password"
+                    required
+                    minLength={6}
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl bg-[#F4EFE6] border border-[#E8E0D5] text-sm focus:bg-white transition"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <div className="text-xs font-semibold text-[#57534E] mb-1.5">
+                  Dietary Preference
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  {DIETS.map((d) => {
+                    const sel = diet === d.id;
+                    return (
+                      <button
+                        key={d.id}
+                        type="button"
+                        onClick={() => setDiet(d.id)}
+                        className={`text-left p-2.5 rounded-xl border transition-all cursor-pointer ${
+                          sel
+                            ? "border-[#EA580C] bg-orange-50/70 ring-1 ring-[#EA580C]"
+                            : "border-[#E8E0D5] bg-white hover:bg-[#F4EFE6]/50"
+                        }`}
+                      >
+                        <div className="flex items-center gap-2 font-semibold text-xs sm:text-sm text-[#1C1917]">
+                          <span
+                            className="w-2 h-2 rounded-full shrink-0"
+                            style={{ backgroundColor: d.dot }}
+                          />
+                          <span>{d.label}</span>
+                        </div>
+                        <div className="text-[11px] text-[#57534E] mt-0.5">
+                          {d.sub}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div>
+                <div className="text-xs font-semibold text-[#57534E] mb-1.5">
+                  Allergens to Block
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {ALLERGENS.map((al) => {
+                    const active = allergens.includes(al.id);
+                    return (
+                      <button
+                        key={al.id}
+                        type="button"
+                        onClick={() => toggleAllergen(al.id)}
+                        className={`px-3 py-1.5 rounded-full text-xs font-semibold border transition-all min-h-[34px] cursor-pointer ${
+                          active
+                            ? "bg-[#FEF2F2] border-[#DC2626] text-[#DC2626]"
+                            : "bg-[#F4EFE6] border-[#E8E0D5] text-[#57534E] hover:text-[#1C1917]"
+                        }`}
+                      >
+                        {active ? "✕ " : "+ "}
+                        {al.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div>
+                <div className="flex items-center justify-between mb-1">
+                  <label
+                    className="text-xs font-semibold text-[#57534E]"
+                    htmlFor="su-budget"
+                  >
+                    Default Meal Budget (₹)
+                  </label>
+                  <div className="flex gap-1.5">
+                    {[300, 500, 1000].map((preset) => (
+                      <button
+                        key={preset}
+                        type="button"
+                        onClick={() => setBudget(preset)}
+                        className="px-2 py-0.5 rounded text-xs font-mono border border-[#E8E0D5] bg-[#F4EFE6] hover:bg-stone-200 cursor-pointer"
+                      >
+                        ₹{preset.toLocaleString("en-IN")}
+                      </button>
+                    ))}
                   </div>
                 </div>
+                <input
+                  id="su-budget"
+                  type="number"
+                  min={100}
+                  max={10000}
+                  step={50}
+                  value={budget}
+                  onChange={(e) => setBudget(Number(e.target.value) || 500)}
+                  className="w-full px-3 py-2 rounded-xl bg-[#F4EFE6] border border-[#E8E0D5] text-sm font-mono tabular-nums focus:bg-white transition"
+                />
+              </div>
 
-                <div className="grid sm:grid-cols-3 gap-3 items-start">
-                  <div className="sm:col-span-2">
-                    <label className="block text-xs font-semibold text-[#44403C] mb-1.5">
-                      Allergens (hard-blocked in code)
-                    </label>
-                    <div className="flex flex-wrap gap-1.5">
-                      {ALLERGENS.map((al) => {
-                        const active = allergens.includes(al.id);
-                        return (
-                          <button
-                            key={al.id}
-                            type="button"
-                            onClick={() => toggleAllergen(al.id)}
-                            className={`px-2.5 py-1 rounded-full text-xs font-semibold border transition cursor-pointer ${
-                              active
-                                ? "bg-red-50 border-red-300 text-red-700"
-                                : "bg-[#FAF7F2] border-[#E8E0D5] text-[#57534E] hover:bg-white"
-                            }`}
-                          >
-                            {active ? "✕ " : "+ "}
-                            {al.label}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-
-                  <div>
-                    <label className="block text-xs font-semibold text-[#44403C] mb-1">
-                      Budget (₹)
-                    </label>
-                    <input
-                      type="number"
-                      min={100}
-                      max={10000}
-                      value={budget}
-                      onChange={(e) => setBudget(Number(e.target.value))}
-                      className="w-full px-3 py-2 text-sm font-mono bg-[#FAF7F2] border border-[#E8E0D5] rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#EA580C]/30"
-                    />
-                  </div>
-                </div>
-              </>
-            ) : null}
-
-            <button
-              type="submit"
-              disabled={loading}
-              className="w-full py-3 px-4 rounded-xl bg-gradient-to-r from-[#EA580C] to-[#FC8019] hover:from-[#C2410C] hover:to-[#EA580C] text-white font-bold text-sm flex items-center justify-center gap-2 shadow-md shadow-orange-500/20 transition disabled:opacity-50 cursor-pointer"
-            >
-              {loading
-                ? "Signing in..."
-                : mode === "login"
-                ? "Enter Twiggy Genie"
-                : "Create Safe Profile & Continue"}
-              <ArrowRight className="w-4 h-4" />
-            </button>
-          </form>
-
-          <div className="mt-5 pt-4 border-t border-[#F4EFE6] flex items-center justify-between text-[11px] text-[#78716C]">
-            <span className="flex items-center gap-1.5">
-              <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
-              Per-user isolated carts &amp; Argon2 auth
-            </span>
-            <span className="font-mono text-[10px]">Streamable HTTP /mcp</span>
-          </div>
+              <button
+                type="submit"
+                disabled={loading}
+                className="w-full py-3 px-4 rounded-xl btn-primary font-semibold text-sm min-h-[44px] disabled:opacity-50 cursor-pointer"
+              >
+                {loading
+                  ? "Creating account..."
+                  : "Create Account & Start Ordering"}
+              </button>
+            </form>
+          )}
         </div>
       </div>
     </div>
