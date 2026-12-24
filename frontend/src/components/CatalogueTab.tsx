@@ -53,6 +53,7 @@ export function CatalogueTab({
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [menuCache, setMenuCache] = useState<Record<string, Dish[]>>({});
   const [loadingList, setLoadingList] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [loadingMenuId, setLoadingMenuId] = useState<string | null>(null);
   const [addingDishId, setAddingDishId] = useState<string | null>(null);
 
@@ -61,12 +62,13 @@ export function CatalogueTab({
   useEffect(() => {
     let active = true;
     setLoadingList(true);
+    setLoadError(null);
     setMenuCache({});
 
     const params = new URLSearchParams({
       city: user.city,
       include_closed: "true",
-      limit: "40",
+      limit: "30",
     });
 
     apiFetch<{ restaurants: RestaurantSummary[] }>(
@@ -80,8 +82,13 @@ export function CatalogueTab({
           res.restaurants.find((r) => r.is_open) || res.restaurants[0] || null;
         setExpandedId(firstOpen ? firstOpen.id : null);
       })
-      .catch(() => {
-        if (active) setRestaurants([]);
+      .catch((err) => {
+        if (active) {
+          setRestaurants([]);
+          setLoadError(
+            err instanceof Error ? err.message : "Failed to load kitchens"
+          );
+        }
       })
       .finally(() => {
         if (active) setLoadingList(false);
@@ -315,6 +322,10 @@ export function CatalogueTab({
         <div className="bg-white rounded-2xl border border-[#E8E0D5] p-10 text-center text-sm text-[#57534E] flex items-center justify-center gap-2 shadow-card">
           <Loader2 className="w-4 h-4 animate-spin text-[#EA580C]" />
           Loading kitchens in {user.city}...
+        </div>
+      ) : loadError ? (
+        <div className="bg-[#FEF2F2] rounded-2xl border border-red-200 p-6 text-center text-sm text-red-900 shadow-card">
+          Could not load kitchens: {loadError}
         </div>
       ) : filteredRestaurants.length === 0 ? (
         <div className="bg-white rounded-2xl border border-[#E8E0D5] p-10 text-center text-sm text-[#57534E] shadow-card">
