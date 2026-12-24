@@ -148,7 +148,18 @@ Genie (`backend/app/agent.py`) runs a Gemini 2.5 Flash function-calling loop ove
 
 ---
 
-## 8. Deployment Architecture
+## 8. Frontend Architecture & Contract Testing
+
+- **Next.js 16 App Router (`frontend/src/`)**:
+  - **Explore Kitchens (`CatalogueTab.tsx`)**: Default post-login view with real-time dietary/allergen filtering, expandable menus, FSSAI veg/egg/non-veg marks (`DietMark.tsx`), 5-bar spice indicators, sanitized-description pills, and **12 static editorial food photography assets** (`frontend/public/images/*.jpg`) mapped deterministically across all 8 cuisines in `frontend/src/lib/foodImages.ts`.
+  - **Genie Concierge (`page.tsx`, `ToolTrace.tsx`, `MessageMarkdown.tsx`)**: Streaming SSE chat with collapsible Obsidian MCP tool-call traces, XSS-safe React-node Markdown rendering (zero `dangerouslySetInnerHTML`), Web Speech API voice input + TTS, Usual Order reorder card, and a preview quick-confirm bar that sends `is_explicit_affirmative()`-verified text (`"Yes, place the order"` / `"Yes, confirm"`).
+  - **Live Cart & Orders (`CartPanel.tsx`, `OrderTracker.tsx`)**: Sticky desktop receipt rail + mobile bottom Obsidian bar & slide-up drawer, ₹499 free-delivery progress, >₹2,000 double-confirm warnings, 5-stage horizontal order stepper, and expandable timestamped audit log.
+  - **Safety Profile, MCP Connect & Group Orders (`ProfileMcpModal.tsx`, `GroupOrderModal.tsx`, `app/group/[code]/page.tsx`)**: Session-only profile editing, `POST /api/auth/logout-all` token revocation, masked/reveal/rotate personal MCP tokens with Cursor/Claude Desktop/MCP Inspector/cURL configs, host conflict badges + item removal, and unauthenticated friend links with private allergen filtering and expired-link handling.
+- **Automated Frontend-to-Backend Contract Tests (`backend/tests/test_frontend_contract.py`)**: Runs inside `pytest` (73 tests, 92.51% coverage) to verify every frontend `/api/*` endpoint & query bound (e.g. `limit <= 30`) against FastAPI's OpenAPI schema, validate all 12 static JPEG assets on disk, enforce zero XSS sinks, check quick-confirm phrases against `is_explicit_affirmative()`, and replay the full UI HTTP workflow end to end.
+
+---
+
+## 9. Deployment Architecture
 
 - **Database**: Neon or Supabase Postgres (`DATABASE_URL=postgresql+asyncpg://...`, with automatic TLS and `statement_cache_size=0` for PgBouncer compatibility).
 - **Backend (FastAPI + MCP + Simulator)**: Deployed via `backend/Dockerfile` on Render (`render.yaml`) — persistent process keeps the order simulator & SSE streams alive, with `.github/workflows/keepalive.yml` pinging `/health`.
