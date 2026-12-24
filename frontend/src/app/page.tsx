@@ -630,7 +630,11 @@ export default function HomePage() {
 
   const featuredPick = contextInfo?.picks?.[0] || null;
   const usualImg = featuredPick
-    ? getCuisineImage(featuredPick.cuisine, featuredPick.dish_name)
+    ? getCuisineImage(
+        featuredPick.cuisine,
+        featuredPick.dish_name,
+        featuredPick.dish_id
+      )
     : FOOD_IMAGES.dosa;
 
   return (

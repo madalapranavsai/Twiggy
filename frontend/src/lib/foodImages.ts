@@ -2,9 +2,17 @@ import type { DietType } from "./types";
 
 export const FOOD_IMAGES = {
   dosa: "/images/dosa.jpg",
+  idliVada: "/images/idli_vada.jpg",
   paneer: "/images/paneer.jpg",
+  thali: "/images/thali.jpg",
   biryani: "/images/biryani.jpg",
   coastal: "/images/coastal.jpg",
+  seafood: "/images/seafood.jpg",
+  chinese: "/images/chinese.jpg",
+  dimsum: "/images/dimsum.jpg",
+  chaat: "/images/chaat.jpg",
+  healthyBowl: "/images/healthy_bowl.jpg",
+  desserts: "/images/desserts.jpg",
 } as const;
 
 export const DIETS: ReadonlyArray<{
@@ -51,74 +59,212 @@ export function priceBandLabel(priceBand: number): string {
   return "₹900 for two";
 }
 
-export function getCuisineImage(cuisine?: string | null, name?: string | null): string {
+function stableHash(str: string): number {
+  let h = 0;
+  for (let i = 0; i < str.length; i += 1) {
+    h = (h * 31 + str.charCodeAt(i)) >>> 0;
+  }
+  return h;
+}
+
+function pickFromPool(pool: readonly string[], seed: string): string {
+  if (pool.length === 1) return pool[0];
+  return pool[stableHash(seed) % pool.length];
+}
+
+export function getCuisineImage(
+  cuisine?: string | null,
+  name?: string | null,
+  seed?: string | null
+): string {
   const c = (cuisine || "").toLowerCase();
   const n = (name || "").toLowerCase();
+  const key = seed || name || cuisine || "default";
+
+  // 1. Specific dish / restaurant name matches for highest visual relevance
+  if (
+    n.includes("gulab") ||
+    n.includes("jamun") ||
+    n.includes("rasmalai") ||
+    n.includes("kulfi") ||
+    n.includes("halwa") ||
+    n.includes("jalebi") ||
+    n.includes("kheer") ||
+    n.includes("payasam") ||
+    n.includes("ladoo") ||
+    n.includes("barfi") ||
+    n.includes("brownie") ||
+    n.includes("ice cream") ||
+    n.includes("cake") ||
+    n.includes("sweet") ||
+    n.includes("mithai") ||
+    n.includes("dessert")
+  ) {
+    return FOOD_IMAGES.desserts;
+  }
+
+  if (
+    n.includes("chaat") ||
+    n.includes("pani puri") ||
+    n.includes("sev puri") ||
+    n.includes("pav") ||
+    n.includes("samosa") ||
+    n.includes("kachori") ||
+    n.includes("bhel") ||
+    n.includes("tikki") ||
+    n.includes("golgappa") ||
+    n.includes("dahi puri")
+  ) {
+    return FOOD_IMAGES.chaat;
+  }
+
+  if (
+    n.includes("salad") ||
+    n.includes("bowl") ||
+    n.includes("quinoa") ||
+    n.includes("millet") ||
+    n.includes("avocado") ||
+    n.includes("smoothie") ||
+    n.includes("sprout") ||
+    n.includes("oats") ||
+    n.includes("protein") ||
+    n.includes("keto")
+  ) {
+    return FOOD_IMAGES.healthyBowl;
+  }
+
+  if (
+    n.includes("momo") ||
+    n.includes("dimsum") ||
+    n.includes("dim sum") ||
+    n.includes("fried rice") ||
+    n.includes("schezwan") ||
+    n.includes("wonton") ||
+    n.includes("spring roll")
+  ) {
+    return FOOD_IMAGES.dimsum;
+  }
+
+  if (
+    n.includes("noodle") ||
+    n.includes("hakka") ||
+    n.includes("manchurian") ||
+    n.includes("chilli") ||
+    n.includes("chili") ||
+    n.includes("chowmein") ||
+    n.includes("dragon")
+  ) {
+    return FOOD_IMAGES.chinese;
+  }
+
+  if (
+    n.includes("idli") ||
+    n.includes("vada") ||
+    n.includes("upma") ||
+    n.includes("pongal") ||
+    n.includes("sambar") ||
+    n.includes("tiffin") ||
+    n.includes("kaapi") ||
+    n.includes("filter coffee")
+  ) {
+    return FOOD_IMAGES.idliVada;
+  }
+
+  if (n.includes("dosa") || n.includes("uttapam") || n.includes("pesarattu")) {
+    return FOOD_IMAGES.dosa;
+  }
 
   if (
     n.includes("biryani") ||
     n.includes("pulao") ||
-    n.includes("handi") ||
-    n.includes("kebab") ||
-    c.includes("biryani") ||
-    c.includes("hyderabadi") ||
-    c.includes("mughlai")
+    n.includes("dum") ||
+    n.includes("mandi")
   ) {
     return FOOD_IMAGES.biryani;
   }
 
   if (
-    n.includes("dosa") ||
-    n.includes("idli") ||
-    n.includes("uttapam") ||
-    n.includes("vada") ||
-    n.includes("pongal") ||
-    n.includes("pesarattu") ||
-    n.includes("filter coffee") ||
-    n.includes("kaapi") ||
-    c.includes("south indian") ||
-    c.includes("udupi")
+    n.includes("prawn") ||
+    n.includes("fish") ||
+    n.includes("crab") ||
+    n.includes("lobster") ||
+    n.includes("pomfret") ||
+    n.includes("surmai") ||
+    n.includes("squid") ||
+    n.includes("malabar") ||
+    n.includes("mangalorean")
   ) {
-    return FOOD_IMAGES.dosa;
+    return FOOD_IMAGES.seafood;
+  }
+
+  if (n.includes("appam") || n.includes("stew") || n.includes("coastal")) {
+    return FOOD_IMAGES.coastal;
   }
 
   if (
-    n.includes("prawn") ||
-    n.includes("fish") ||
-    n.includes("appam") ||
-    n.includes("stew") ||
-    n.includes("coastal") ||
-    n.includes("khichdi") ||
-    n.includes("curry") ||
-    c.includes("coastal") ||
-    c.includes("seafood") ||
-    c.includes("kerala") ||
-    c.includes("maharashtrian") ||
-    c.includes("healthy") ||
-    c.includes("salad")
+    n.includes("dal") ||
+    n.includes("naan") ||
+    n.includes("roti") ||
+    n.includes("kulcha") ||
+    n.includes("paratha") ||
+    n.includes("thali") ||
+    n.includes("chole") ||
+    n.includes("rajma") ||
+    n.includes("makhani") ||
+    n.includes("butter chicken") ||
+    n.includes("korma")
   ) {
-    return FOOD_IMAGES.coastal;
+    return FOOD_IMAGES.thali;
   }
 
   if (
     n.includes("paneer") ||
     n.includes("tikka") ||
-    n.includes("dal") ||
-    n.includes("kulcha") ||
-    n.includes("naan") ||
-    n.includes("paratha") ||
-    n.includes("chaat") ||
-    n.includes("butter") ||
-    c.includes("north indian") ||
-    c.includes("punjabi") ||
-    c.includes("street food") ||
-    c.includes("chinese") ||
-    c.includes("desserts")
+    n.includes("tandoori") ||
+    n.includes("kebab") ||
+    n.includes("kabab") ||
+    n.includes("bhurji")
   ) {
     return FOOD_IMAGES.paneer;
   }
 
-  return FOOD_IMAGES.dosa;
+  // 2. Cuisine pools with deterministic per-restaurant/per-dish rotation
+  if (c.includes("south indian") || c.includes("udupi")) {
+    return pickFromPool([FOOD_IMAGES.dosa, FOOD_IMAGES.idliVada], key);
+  }
+  if (c.includes("north indian") || c.includes("punjabi") || c.includes("mughlai")) {
+    return pickFromPool([FOOD_IMAGES.thali, FOOD_IMAGES.paneer], key);
+  }
+  if (c.includes("chinese") || c.includes("asian")) {
+    return pickFromPool([FOOD_IMAGES.chinese, FOOD_IMAGES.dimsum], key);
+  }
+  if (c.includes("seafood") || c.includes("coastal") || c.includes("kerala")) {
+    return pickFromPool([FOOD_IMAGES.seafood, FOOD_IMAGES.coastal], key);
+  }
+  if (c.includes("street food") || c.includes("chaat")) {
+    return FOOD_IMAGES.chaat;
+  }
+  if (c.includes("healthy") || c.includes("salad")) {
+    return FOOD_IMAGES.healthyBowl;
+  }
+  if (c.includes("dessert") || c.includes("sweet") || c.includes("bakery")) {
+    return FOOD_IMAGES.desserts;
+  }
+  if (c.includes("biryani") || c.includes("hyderabadi")) {
+    return FOOD_IMAGES.biryani;
+  }
+
+  return pickFromPool(
+    [
+      FOOD_IMAGES.dosa,
+      FOOD_IMAGES.thali,
+      FOOD_IMAGES.biryani,
+      FOOD_IMAGES.paneer,
+      FOOD_IMAGES.chaat,
+      FOOD_IMAGES.chinese,
+    ],
+    key
+  );
 }
 
 export function spiceMeta(level: number): {

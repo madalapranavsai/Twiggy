@@ -341,7 +341,7 @@ export function CatalogueTab({
               ? filterDishesForCard(loadedDishes, r)
               : loadedDishes;
             const safeCount = loadedDishes.filter((d) => d.safe_for_user).length;
-            const coverImg = getCuisineImage(r.cuisine, r.name);
+            const coverImg = getCuisineImage(r.cuisine, r.name, r.id);
 
             return (
               <article
@@ -466,7 +466,7 @@ export function CatalogueTab({
                         const blocked = !dd.safe_for_user;
                         const lockedClosed = !r.is_open;
                         const spice = spiceMeta(dd.spice_level);
-                        const dishImg = getCuisineImage(r.cuisine, dd.name);
+                        const dishImg = getCuisineImage(r.cuisine, dd.name, dd.id);
 
                         return (
                           <div
