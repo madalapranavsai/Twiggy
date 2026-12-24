@@ -6,6 +6,8 @@ on:
     - cron: "*/10 * * * *"
   workflow_dispatch:
 
+permissions: {}
+
 jobs:
   ping:
     if: ${{ vars.LIVE_BACKEND_URL != '' || vars.LIVE_APP_URL != '' }}
@@ -13,8 +15,12 @@ jobs:
     steps:
       - name: Ping backend health
         if: ${{ vars.LIVE_BACKEND_URL != '' }}
-        run: curl -fsS --max-time 25 "${{ vars.LIVE_BACKEND_URL }}/health" && echo ""
+        env:
+          LIVE_BACKEND_URL: ${{ vars.LIVE_BACKEND_URL }}
+        run: curl -fsS --max-time 25 -- "${LIVE_BACKEND_URL%/}/health" && echo ""
 
       - name: Ping frontend health proxy
         if: ${{ vars.LIVE_APP_URL != '' }}
-        run: curl -fsS --max-time 25 "${{ vars.LIVE_APP_URL }}/health" && echo ""
+        env:
+          LIVE_APP_URL: ${{ vars.LIVE_APP_URL }}
+        run: curl -fsS --max-time 25 -- "${LIVE_APP_URL%/}/health" && echo ""

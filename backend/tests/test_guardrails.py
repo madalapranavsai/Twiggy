@@ -89,7 +89,7 @@ def test_normalize_helpers():
     assert normalize_diet("non-veg") == "nonveg"
     assert normalize_diet("Vegetarian") == "veg"
     assert normalize_diet("egg") == "eggetarian"
-    assert normalize_allergens(["Peanuts", "Milk", "Shrimps"]) == ["dairy", "peanut", "shrimps"]
+    assert normalize_allergens(["Peanuts", "Milk", "Shrimps"]) == ["dairy", "peanut", "shellfish"]
     assert normalize_allergens(["prawns", "tree nuts", "soya"]) == ["shellfish", "soy", "tree_nut"]
 
 

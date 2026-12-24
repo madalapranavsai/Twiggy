@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import uuid
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -54,14 +55,17 @@ async def test_auth_edge_cases_expired_token_and_rate_limit(client, monkeypatch)
     tok = r1.json()["token"]
     assert (await client.post("/api/auth/signup", json=signup_body)).status_code == 409
 
-    # Issue dedicated MCP token & read profile/preferences
+    # Issue dedicated MCP token: MUST be rejected (403) on REST /api/profile (token-kind isolation)
     mcp_tok_res = await client.post(
         "/api/auth/mcp-token", headers={"Authorization": f"Bearer {tok}"}
     )
     assert mcp_tok_res.status_code == 200
     mcp_tok = mcp_tok_res.json()["token"]
 
-    prof = await client.get("/api/profile", headers={"Authorization": f"Bearer {mcp_tok}"})
+    prof_mcp = await client.get("/api/profile", headers={"Authorization": f"Bearer {mcp_tok}"})
+    assert prof_mcp.status_code == 403
+
+    prof = await client.get("/api/profile", headers={"Authorization": f"Bearer {tok}"})
     assert prof.status_code == 200
     assert prof.json()["city"] == "Delhi"
 
@@ -91,7 +95,7 @@ async def test_auth_edge_cases_expired_token_and_rate_limit(client, monkeypatch)
     assert prefs.status_code == 200
     assert prefs.json()["order_count"] == 0
 
-    # Expire token in DB -> must return 401
+    # Expire MCP token in DB -> must return 401 on /mcp
     hashed = auth_module.hash_token(mcp_tok)
     async with db_module.async_session_factory() as db:
         await db.execute(
@@ -101,13 +105,17 @@ async def test_auth_edge_cases_expired_token_and_rate_limit(client, monkeypatch)
         )
         await db.commit()
     assert (
-        await client.get("/api/profile", headers={"Authorization": f"Bearer {mcp_tok}"})
+        await client.post(
+            "/mcp",
+            headers={"Authorization": f"Bearer {mcp_tok}"},
+            json={"jsonrpc": "2.0", "method": "tools/list", "id": 1},
+        )
     ).status_code == 401
 
-    # Rate limit check on check_eval_rate_limit
+    # Rate limit check on check_eval_rate_limit (namespaced under eval:<key>)
     monkeypatch.setattr(settings, "eval_token_rate_limit_per_min", 2)
     key = "test-rate-limit-ip"
-    auth_module._eval_rate_buckets.pop(key, None)
+    auth_module._eval_rate_buckets.pop(f"eval:{key}", None)
     auth_module.check_eval_rate_limit(key)
     auth_module.check_eval_rate_limit(key)
     with pytest.raises(HTTPException) as exc_info:
@@ -117,7 +125,21 @@ async def test_auth_edge_cases_expired_token_and_rate_limit(client, monkeypatch)
 
 @pytest.mark.asyncio
 async def test_commerce_cart_context_groups_and_profile_change_safety(client):
-    tok, _ = await _eval_token(client, diet="veg", allergens=[], city="Bengaluru", budget=300)
+    # Use a real session user so PATCH /api/profile (session-only) can tighten allergens mid-cart
+    s_res = await client.post(
+        "/api/auth/signup",
+        json={
+            "email": f"cart-safety-{uuid.uuid4().hex[:8]}@twiggy.in",
+            "password": "securepassword123",
+            "name": "Safety User",
+            "city": "Bengaluru",
+            "diet": "veg",
+            "allergens": [],
+            "default_budget": 300,
+        },
+    )
+    assert s_res.status_code == 200
+    tok = s_res.json()["token"]
     headers = {"Authorization": f"Bearer {tok}"}
 
     # Contextual suggestions (IST meal slot + weather + safe picks)

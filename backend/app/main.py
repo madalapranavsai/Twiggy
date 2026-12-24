@@ -68,14 +68,9 @@ def create_app() -> FastAPI:
     app.add_middleware(
         CORSMiddleware,
         allow_origins=origins,
-        allow_origin_regex=(
-            None
-            if origins == ["*"]
-            else r"https://.*\.(vercel\.app|onrender\.com|fly\.dev|up\.railway\.app)"
-        ),
-        allow_credentials=origins != ["*"],
-        allow_methods=["*"],
-        allow_headers=["*"],
+        allow_credentials=False,
+        allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+        allow_headers=["Authorization", "Content-Type", "Accept", "Mcp-Session-Id", "MCP-Protocol-Version"],
         expose_headers=["Mcp-Session-Id", "MCP-Protocol-Version"],
     )
 

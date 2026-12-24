@@ -52,6 +52,7 @@ from app.simulator import (
     STAGE_NOTES,
     compute_remaining_eta,
     order_event_bus,
+    publish_pending_events,
     sync_order_by_elapsed_time,
 )
 
@@ -84,7 +85,7 @@ def _compute_pricing(subtotal: int) -> tuple[int, int, int]:
 def _compute_cart_hash(restaurant_id: str | None, items: list[tuple[str, int, int]]) -> str:
     canonical = {
         "restaurant_id": restaurant_id,
-        "items": sorted(items, key=lambda x: x[0]),
+        "items": sorted(items),
     }
     raw = json.dumps(canonical, separators=(",", ":"), sort_keys=True)
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()
@@ -176,7 +177,7 @@ async def search_restaurants(
     }
     q_tokens = [
         t for t in q_lower.replace(",", " ").split() if len(t) > 1 and t not in stopwords
-    ]
+    ][:16]
     inferred_min_spice = min_spice
     if inferred_min_spice is None and "spicy" in q_lower:
         inferred_min_spice = 3
@@ -404,7 +405,8 @@ async def view_cart(db: AsyncSession, user: User) -> CartOut:
         dish = dish_map.get(ci.dish_id)
         if not dish:
             continue
-        line_total = ci.unit_price * ci.quantity
+        live_price = int(dish.price)
+        line_total = live_price * ci.quantity
         subtotal += line_total
         max_prep = max(max_prep, dish.prep_minutes)
         items_out.append(
@@ -412,7 +414,7 @@ async def view_cart(db: AsyncSession, user: User) -> CartOut:
                 dish_id=dish.id,
                 dish_name=dish.name,
                 quantity=ci.quantity,
-                unit_price=ci.unit_price,
+                unit_price=live_price,
                 line_total=line_total,
                 veg_type=dish.veg_type,
                 jain_friendly=dish.jain_friendly,
@@ -559,7 +561,13 @@ async def add_to_cart(
 
     existing_item = next((i for i in cart.items if i.dish_id == dish.id), None)
     if existing_item:
-        existing_item.quantity = quantity if set_quantity else (existing_item.quantity + quantity)
+        new_qty = quantity if set_quantity else (existing_item.quantity + quantity)
+        if new_qty > 50:
+            raise GuardrailError(
+                "INVALID_QUANTITY",
+                "Total quantity for a single dish cannot exceed 50.",
+            )
+        existing_item.quantity = new_qty
         existing_item.unit_price = dish.price
     else:
         db.add(
@@ -642,7 +650,7 @@ async def preview_order(
     dishes = (await db.execute(select(Dish).where(Dish.id.in_(dish_ids)))).scalars().all()
     dish_map = {d.id: d for d in dishes}
 
-    # Re-validate every dish in cart against current user diet & allergens
+    # Re-validate every dish in cart against current user diet & allergens using live catalog prices
     hash_tuples: list[tuple[str, int, int]] = []
     for ci in cart.items:
         dish = dish_map.get(ci.dish_id)
@@ -658,7 +666,9 @@ async def preview_order(
         )
         if not safety.allowed:
             raise GuardrailError(safety.codes[0], " ".join(safety.reasons))
-        hash_tuples.append((ci.dish_id, ci.quantity, ci.unit_price))
+        live_price = int(dish.price)
+        ci.unit_price = live_price
+        hash_tuples.append((ci.dish_id, ci.quantity, live_price))
 
     cart_out = await view_cart(db, user)
     cart_hash = _compute_cart_hash(cart.restaurant_id, hash_tuples)
@@ -667,6 +677,15 @@ async def preview_order(
     requires_hv = cart_out.total > settings.high_value_threshold_inr
     confirmation_id = f"CONF-{secrets.token_hex(6).upper()}"
 
+    # Invalidate any prior unconsumed previews for this user to prevent dual-preview double-checkout
+    await db.execute(
+        update(OrderPreview)
+        .where(OrderPreview.user_id == user.id, OrderPreview.consumed_at.is_(None))
+        .values(consumed_at=now)
+        .execution_options(synchronize_session=False)
+    )
+
+    # High-value confirmation is NEVER pre-approved at preview time; user must confirm in place_order
     # Delivery address ALWAYS comes from authenticated user profile (immune to prompt injection!)
     preview = OrderPreview(
         confirmation_id=confirmation_id,
@@ -680,7 +699,7 @@ async def preview_order(
         eta_minutes=cart_out.eta_minutes or 25,
         delivery_address=user.address,
         requires_high_value_confirmation=requires_hv,
-        high_value_confirmed=bool(confirm_high_value),
+        high_value_confirmed=False,
         expires_at=expires_at,
         consumed_at=None,
     )
@@ -688,7 +707,7 @@ async def preview_order(
     await db.commit()
 
     warnings = list(cart_out.warnings)
-    if requires_hv and not confirm_high_value:
+    if requires_hv:
         warnings.append(
             f"Order total ₹{cart_out.total} exceeds ₹{settings.high_value_threshold_inr}. "
             "You must explicitly confirm high-value checkout (confirm_high_value=true) before placing."
@@ -707,7 +726,7 @@ async def preview_order(
         delivery_address=user.address,
         expires_at=expires_at.isoformat(),
         requires_high_value_confirmation=requires_hv,
-        high_value_confirmed=bool(confirm_high_value),
+        high_value_confirmed=False,
         warnings=warnings,
     )
 
@@ -768,15 +787,6 @@ async def place_order(
     if not cart or not cart.items or not cart.restaurant_id:
         raise GuardrailError("EMPTY_CART", "Your cart is empty; cannot place order.")
 
-    current_hash = _compute_cart_hash(
-        cart.restaurant_id, [(ci.dish_id, ci.quantity, ci.unit_price) for ci in cart.items]
-    )
-    if current_hash != preview.cart_hash:
-        raise GuardrailError(
-            "STALE_CONFIRMATION",
-            "Your cart changed after preview_order. Call preview_order again for a fresh confirmation_id.",
-        )
-
     restaurant = (
         await db.execute(select(Restaurant).where(Restaurant.id == cart.restaurant_id))
     ).scalar_one_or_none()
@@ -786,11 +796,12 @@ async def place_order(
             "The restaurant is currently closed and cannot accept orders.",
         )
 
-    # Final safety guardrail verification before commit
+    # Final safety guardrail & live catalog price verification before commit
     dish_ids = [ci.dish_id for ci in cart.items]
     dishes = (await db.execute(select(Dish).where(Dish.id.in_(dish_ids)))).scalars().all()
     dish_map = {d.id: d for d in dishes}
     items_snapshot: list[dict] = []
+    live_hash_tuples: list[tuple[str, int, int]] = []
     for ci in cart.items:
         dish = dish_map.get(ci.dish_id)
         if not dish:
@@ -805,20 +816,28 @@ async def place_order(
         )
         if not safety.allowed:
             raise GuardrailError(safety.codes[0], " ".join(safety.reasons))
+        live_price = int(dish.price)
+        live_hash_tuples.append((ci.dish_id, ci.quantity, live_price))
         items_snapshot.append(
             {
                 "dish_id": dish.id,
                 "dish_name": dish.name,
                 "quantity": ci.quantity,
-                "unit_price": ci.unit_price,
-                "line_total": ci.unit_price * ci.quantity,
+                "unit_price": live_price,
+                "line_total": live_price * ci.quantity,
             }
         )
 
-    # High-value (>₹2,000) double-confirmation check in code
-    if preview.requires_high_value_confirmation and not (
-        preview.high_value_confirmed or confirm_high_value
-    ):
+    # Verify live catalog prices & current cart match preview cart_hash exactly
+    current_hash = _compute_cart_hash(cart.restaurant_id, live_hash_tuples)
+    if current_hash != preview.cart_hash:
+        raise GuardrailError(
+            "STALE_CONFIRMATION",
+            "Your cart or menu prices changed after preview_order. Call preview_order again for a fresh confirmation_id.",
+        )
+
+    # High-value (>₹2,000) double-confirmation check in code (must be explicitly confirmed at placement)
+    if preview.requires_high_value_confirmation and not confirm_high_value:
         raise GuardrailError(
             "HIGH_VALUE_CONFIRMATION_REQUIRED",
             f"Order total ₹{preview.total} exceeds ₹{settings.high_value_threshold_inr}. "
@@ -826,21 +845,33 @@ async def place_order(
             {"total": preview.total, "threshold": settings.high_value_threshold_inr},
         )
 
-    # Atomic single-use claim prevents concurrent duplicate orders from the same confirmation_id
+    # Atomic single-use claim with expiry check prevents replay or expired checkout races
     claim = await db.execute(
         update(OrderPreview)
         .where(
             OrderPreview.confirmation_id == preview.confirmation_id,
             OrderPreview.user_id == user.id,
             OrderPreview.consumed_at.is_(None),
+            OrderPreview.expires_at > now,
         )
         .values(consumed_at=now)
+        .execution_options(synchronize_session=False)
     )
     if claim.rowcount != 1:
         await db.rollback()
         raise GuardrailError(
             "CONFIRMATION_ALREADY_USED",
-            "This confirmation_id has already been used to place an order.",
+            "This confirmation_id has already been used or expired.",
+        )
+
+    # Atomically claim cart items so concurrent previews cannot double-checkout one cart
+    expected_item_count = len(cart.items)
+    clear_res = await db.execute(delete(CartItem).where(CartItem.cart_id == cart.id))
+    if clear_res.rowcount != expected_item_count:
+        await db.rollback()
+        raise GuardrailError(
+            "STALE_CONFIRMATION",
+            "Cart changed concurrently during checkout. Please preview again.",
         )
 
     order_id = f"ORD-{secrets.token_hex(5).upper()}"
@@ -870,7 +901,6 @@ async def place_order(
     )
     db.add(order)
     db.add(ev)
-    await db.execute(delete(CartItem).where(CartItem.cart_id == cart.id))
     cart.restaurant_id = None
     cart.updated_at = now
     await db.commit()
@@ -926,11 +956,13 @@ async def list_orders(db: AsyncSession, user: User, limit: int = 20) -> list[Ord
     )
     orders = res.scalars().all()
     changed = False
+    pending_events: list[tuple[str, dict]] = []
     for o in orders:
-        if await sync_order_by_elapsed_time(db, o):
+        if await sync_order_by_elapsed_time(db, o, pending_events=pending_events):
             changed = True
     if changed:
         await db.commit()
+        publish_pending_events(pending_events)
         res = await db.execute(
             select(Order)
             .options(selectinload(Order.events))
@@ -965,8 +997,10 @@ async def track_order(
             f"Order '{order_id}' not found for your account." if order_id else "You have no orders yet.",
         )
 
-    if await sync_order_by_elapsed_time(db, order):
+    pending_events: list[tuple[str, dict]] = []
+    if await sync_order_by_elapsed_time(db, order, pending_events=pending_events):
         await db.commit()
+        publish_pending_events(pending_events)
         order = (
             await db.execute(
                 select(Order)
@@ -989,11 +1023,13 @@ async def cancel_order(db: AsyncSession, user: User, *, order_id: str) -> Cancel
     if not order:
         raise GuardrailError("ORDER_NOT_FOUND", f"Order '{order_id}' not found for your account.")
 
-    if await sync_order_by_elapsed_time(db, order):
+    pending_events: list[tuple[str, dict]] = []
+    if await sync_order_by_elapsed_time(db, order, pending_events=pending_events):
         await db.flush()
 
     if order.status not in CANCELLABLE_STAGES:
         await db.commit()
+        publish_pending_events(pending_events)
         raise GuardrailError(
             "CANCEL_NOT_ALLOWED",
             f"Cannot cancel order {order.id} because it is already in '{order.status}' status. "
@@ -1002,6 +1038,30 @@ async def cancel_order(db: AsyncSession, user: User, *, order_id: str) -> Cancel
         )
 
     now = datetime.now(timezone.utc)
+    # Atomic conditional status transition prevents TOCTOU race against simulator/advance
+    cancel_res = await db.execute(
+        update(Order)
+        .where(
+            Order.id == order.id,
+            Order.user_id == user.id,
+            Order.status.in_(list(CANCELLABLE_STAGES)),
+        )
+        .values(status="CANCELLED", updated_at=now)
+        .execution_options(synchronize_session=False)
+    )
+    if cancel_res.rowcount != 1:
+        await db.rollback()
+        refreshed = (
+            await db.execute(select(Order).where(Order.id == order.id, Order.user_id == user.id))
+        ).scalar_one_or_none()
+        curr_status = refreshed.status if refreshed else "UNKNOWN"
+        raise GuardrailError(
+            "CANCEL_NOT_ALLOWED",
+            f"Cannot cancel order {order.id} because it is already in '{curr_status}' status. "
+            "Cancellation is only allowed in PLACED or ACCEPTED states.",
+            {"order_id": order.id, "current_status": curr_status},
+        )
+
     order.status = "CANCELLED"
     order.updated_at = now
     db.add(
@@ -1014,6 +1074,7 @@ async def cancel_order(db: AsyncSession, user: User, *, order_id: str) -> Cancel
         )
     )
     await db.commit()
+    publish_pending_events(pending_events)
 
     order_event_bus.publish(
         user.id,
@@ -1183,6 +1244,18 @@ async def get_contextual_suggestions(
 
 # --- Bonus: Group Orders ---
 
+MAX_GROUP_ITEMS = 30
+GROUP_SESSION_TTL_HOURS = 6
+
+
+def _is_group_expired(gs: GroupSession) -> bool:
+    if gs.expires_at is None:
+        return False
+    exp = gs.expires_at
+    if exp.tzinfo is None:
+        exp = exp.replace(tzinfo=timezone.utc)
+    return exp <= datetime.now(timezone.utc)
+
 
 async def create_group_session(
     db: AsyncSession,
@@ -1199,15 +1272,19 @@ async def create_group_session(
     if not restaurant.is_open:
         raise GuardrailError("RESTAURANT_CLOSED", f"{restaurant.name} is currently closed.")
 
-    code = secrets.token_hex(3).upper()
+    # 128-bit unguessable uppercase share token (case-insensitive safe for /group/{code})
+    code = secrets.token_hex(16).upper()
+    now = datetime.now(timezone.utc)
+    clean_title, _, _ = sanitize_untrusted_text(title.strip() or "Group Feast")
     gs = GroupSession(
         code=code,
         host_user_id=host.id,
         restaurant_id=restaurant.id,
         restaurant_name=restaurant.name,
         city=restaurant.city,
-        title=title.strip() or "Group Feast",
+        title=(clean_title or "Group Feast")[:160],
         status="OPEN",
+        expires_at=now + timedelta(hours=GROUP_SESSION_TTL_HOURS),
     )
     db.add(gs)
     await db.commit()
@@ -1223,15 +1300,14 @@ async def get_group_session(db: AsyncSession, code: str) -> GroupSessionOut:
             .execution_options(populate_existing=True)
         )
     ).scalar_one_or_none()
-    if not gs:
-        raise GuardrailError("GROUP_NOT_FOUND", f"Group order '{code}' not found.")
+    if not gs or _is_group_expired(gs):
+        raise GuardrailError("GROUP_NOT_FOUND", f"Group order '{code}' not found or expired.")
 
     items_out = [
         GroupItemOut(
             id=it.id,
             participant_name=it.participant_name,
             participant_diet=it.participant_diet,
-            participant_allergens=list(it.participant_allergens or []),
             dish_id=it.dish_id,
             dish_name=it.dish_name,
             unit_price=it.unit_price,
@@ -1270,10 +1346,21 @@ async def add_group_item(
             .where(GroupSession.code == code.strip().upper())
         )
     ).scalar_one_or_none()
-    if not gs:
-        raise GuardrailError("GROUP_NOT_FOUND", f"Group order '{code}' not found.")
+    if not gs or _is_group_expired(gs):
+        raise GuardrailError("GROUP_NOT_FOUND", f"Group order '{code}' not found or expired.")
     if gs.status != "OPEN":
         raise GuardrailError("GROUP_CLOSED", "This group order is no longer accepting items.")
+    if len(gs.items) >= MAX_GROUP_ITEMS:
+        raise GuardrailError(
+            "GROUP_ITEM_LIMIT",
+            f"This group order has reached the maximum of {MAX_GROUP_ITEMS} items.",
+        )
+
+    restaurant = (
+        await db.execute(select(Restaurant).where(Restaurant.id == gs.restaurant_id))
+    ).scalar_one_or_none()
+    if not restaurant or not restaurant.is_open:
+        raise GuardrailError("RESTAURANT_CLOSED", f"{gs.restaurant_name} is currently closed.")
 
     dish = (
         await db.execute(
@@ -1295,19 +1382,51 @@ async def add_group_item(
     if not safety.allowed:
         raise GuardrailError(safety.codes[0], " ".join(safety.reasons))
 
+    clean_name, _, _ = sanitize_untrusted_text(participant_name.strip())
     db.add(
         GroupSessionItem(
             id=str(uuid.uuid4()),
             session_code=gs.code,
-            participant_name=participant_name.strip(),
-            participant_diet=normalize_diet(participant_diet),
+            participant_name=(clean_name or "Guest")[:120],
+            participant_diet=normalize_diet(participant_diet, strict=True),
             participant_allergens=normalize_allergens(participant_allergens),
             dish_id=dish.id,
             dish_name=dish.name,
-            unit_price=dish.price,
+            unit_price=int(dish.price),
             quantity=quantity,
         )
     )
+    await db.commit()
+    return await get_group_session(db, gs.code)
+
+
+async def remove_group_item(
+    db: AsyncSession,
+    host: User,
+    code: str,
+    item_id: str,
+) -> GroupSessionOut:
+    """Host-only removal of an offending or unwanted participant item."""
+    gs = (
+        await db.execute(
+            select(GroupSession).where(
+                GroupSession.code == code.strip().upper(),
+                GroupSession.host_user_id == host.id,
+            )
+        )
+    ).scalar_one_or_none()
+    if not gs or _is_group_expired(gs):
+        raise GuardrailError("GROUP_NOT_FOUND", "Group session not found or you are not the host.")
+    if gs.status != "OPEN":
+        raise GuardrailError("GROUP_CLOSED", "Cannot modify a closed or merged group session.")
+    res = await db.execute(
+        delete(GroupSessionItem).where(
+            GroupSessionItem.id == item_id.strip(),
+            GroupSessionItem.session_code == gs.code,
+        )
+    )
+    if res.rowcount != 1:
+        raise GuardrailError("GROUP_ITEM_NOT_FOUND", "Group item not found.")
     await db.commit()
     return await get_group_session(db, gs.code)
 
@@ -1320,8 +1439,10 @@ async def merge_group_to_host_cart(db: AsyncSession, host: User, code: str) -> C
             .where(GroupSession.code == code.strip().upper(), GroupSession.host_user_id == host.id)
         )
     ).scalar_one_or_none()
-    if not gs:
+    if not gs or _is_group_expired(gs):
         raise GuardrailError("GROUP_NOT_FOUND", "Group session not found or you are not the host.")
+    if gs.status != "OPEN":
+        raise GuardrailError("GROUP_ALREADY_MERGED", "This group session has already been merged or closed.")
     if not gs.items:
         raise GuardrailError("GROUP_EMPTY", "No items have been added to this group order yet.")
 
@@ -1331,10 +1452,11 @@ async def merge_group_to_host_cart(db: AsyncSession, host: User, code: str) -> C
     if not restaurant or not restaurant.is_open:
         raise GuardrailError("RESTAURANT_CLOSED", "The group order's restaurant is currently closed.")
 
-    # Verify merged dishes against the host's safety profile so merging never bricks checkout
+    # Verify merged dishes against the host's safety profile using live catalog prices
     dish_ids = list({gi.dish_id for gi in gs.items})
     dishes = (await db.execute(select(Dish).where(Dish.id.in_(dish_ids)))).scalars().all()
     dish_map = {d.id: d for d in dishes}
+    merged_qty: dict[str, tuple[int, int]] = {}
     for gi in gs.items:
         dish = dish_map.get(gi.dish_id)
         if not dish:
@@ -1352,26 +1474,43 @@ async def merge_group_to_host_cart(db: AsyncSession, host: User, code: str) -> C
                 safety.codes[0],
                 f"{gi.participant_name}'s item conflicts with host safety profile: {' '.join(safety.reasons)}",
             )
+        prev_qty, _ = merged_qty.get(gi.dish_id, (0, int(dish.price)))
+        new_qty = prev_qty + gi.quantity
+        if new_qty > 50:
+            raise GuardrailError(
+                "INVALID_QUANTITY",
+                f"Merged quantity for '{dish.name}' exceeds the maximum of 50.",
+            )
+        merged_qty[gi.dish_id] = (new_qty, int(dish.price))
+
+    # Atomically claim OPEN -> MERGED so concurrent merges cannot duplicate or race
+    claim = await db.execute(
+        update(GroupSession)
+        .where(
+            GroupSession.code == gs.code,
+            GroupSession.host_user_id == host.id,
+            GroupSession.status == "OPEN",
+        )
+        .values(status="MERGED")
+        .execution_options(synchronize_session=False)
+    )
+    if claim.rowcount != 1:
+        await db.rollback()
+        raise GuardrailError("GROUP_ALREADY_MERGED", "This group session has already been merged.")
 
     cart = await _get_or_create_cart(db, host.id)
     await db.execute(delete(CartItem).where(CartItem.cart_id == cart.id))
     cart.restaurant_id = gs.restaurant_id
 
-    merged_qty: dict[str, tuple[int, int]] = {}
-    for gi in gs.items:
-        qty, price = merged_qty.get(gi.dish_id, (0, gi.unit_price))
-        merged_qty[gi.dish_id] = (qty + gi.quantity, gi.unit_price)
-
-    for did, (qty, price) in merged_qty.items():
+    for did, (qty, live_price) in merged_qty.items():
         db.add(
             CartItem(
                 id=str(uuid.uuid4()),
                 cart_id=cart.id,
                 dish_id=did,
                 quantity=qty,
-                unit_price=price,
+                unit_price=live_price,
             )
         )
-    gs.status = "MERGED"
     await db.commit()
     return await view_cart(db, host)

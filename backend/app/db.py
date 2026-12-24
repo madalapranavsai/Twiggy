@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import ssl
 from collections.abc import AsyncGenerator
+from sqlalchemy import event, inspect, text
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
     AsyncSession,
@@ -21,7 +22,8 @@ class Base(DeclarativeBase):
 def build_engine(database_url: str | None = None) -> AsyncEngine:
     url = database_url or settings.async_database_url
     kwargs: dict[str, object] = {"echo": False, "future": True}
-    if url.startswith("sqlite+aiosqlite://"):
+    is_sqlite = url.startswith("sqlite+aiosqlite://")
+    if is_sqlite:
         kwargs["connect_args"] = {"check_same_thread": False}
         if ":memory:" in url:
             kwargs["poolclass"] = StaticPool
@@ -38,7 +40,14 @@ def build_engine(database_url: str | None = None) -> AsyncEngine:
         kwargs["pool_recycle"] = 300
         kwargs["pool_size"] = 5
         kwargs["max_overflow"] = 10
-    return create_async_engine(url, **kwargs)
+    eng = create_async_engine(url, **kwargs)
+    if is_sqlite:
+        @event.listens_for(eng.sync_engine, "connect")
+        def _set_sqlite_pragmas(dbapi_conn, _connection_record):
+            cursor = dbapi_conn.cursor()
+            cursor.execute("PRAGMA foreign_keys=ON")
+            cursor.close()
+    return eng
 
 
 engine: AsyncEngine = build_engine()
@@ -56,11 +65,25 @@ def reconfigure_database(database_url: str) -> None:
     )
 
 
+def _apply_additive_migrations(sync_conn) -> None:
+    """Idempotently adds security columns when upgrading an existing database."""
+    insp = inspect(sync_conn)
+    if insp.has_table("api_tokens"):
+        cols = {c["name"] for c in insp.get_columns("api_tokens")}
+        if "revoked_at" not in cols:
+            sync_conn.execute(text("ALTER TABLE api_tokens ADD COLUMN revoked_at TIMESTAMP"))
+    if insp.has_table("group_sessions"):
+        cols = {c["name"] for c in insp.get_columns("group_sessions")}
+        if "expires_at" not in cols:
+            sync_conn.execute(text("ALTER TABLE group_sessions ADD COLUMN expires_at TIMESTAMP"))
+
+
 async def init_db() -> None:
     import app.models  # noqa: F401
 
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
+        await conn.run_sync(_apply_additive_migrations)
 
 
 async def get_db() -> AsyncGenerator[AsyncSession, None]:

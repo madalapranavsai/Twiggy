@@ -87,8 +87,13 @@ export function AuthGate({ onAuthenticated }: AuthGateProps) {
         body: { email: "demo@twiggy.in", password: "twiggy123" },
       });
       onAuthenticated(res.token, res.mcp_token || res.token, res.user);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Demo login failed");
+    } catch {
+      setMode("signup");
+      setEmail("");
+      setPassword("");
+      setError(
+        "Demo login is disabled in production. Create a fresh account below in 10 seconds!"
+      );
     } finally {
       setLoading(false);
     }
@@ -417,7 +422,7 @@ export function AuthGate({ onAuthenticated }: AuthGateProps) {
               <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
               Per-user isolated carts &amp; Argon2 auth
             </span>
-            <span className="font-mono text-[10px]">demo@twiggy.in / twiggy123</span>
+            <span className="font-mono text-[10px]">Streamable HTTP /mcp</span>
           </div>
         </div>
       </div>

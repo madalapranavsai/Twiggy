@@ -15,10 +15,12 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import re
 import statistics
 import sys
 import tempfile
 import time
+import traceback
 from pathlib import Path
 from typing import Any
 
@@ -353,7 +355,28 @@ async def run_evals(limit: int, base_url: str | None) -> None:
                 )
                 intent_results = []
                 for idx, intent in enumerate(intents, 1):
-                    res = await evaluate_intent(intent, dishes_by_id, http_factory)
+                    res = None
+                    for attempt in range(5):
+                        try:
+                            res = await evaluate_intent(intent, dishes_by_id, http_factory)
+                            break
+                        except Exception as exc:
+                            tb_text = f"{exc}\n{traceback.format_exc()}"
+                            if (
+                                "429" in tb_text
+                                or "RESOURCE_EXHAUSTED" in tb_text
+                                or "503" in tb_text
+                                or "UNAVAILABLE" in tb_text
+                                or "500" in tb_text
+                            ) and attempt < 4:
+                                m = re.search(r"retry in (\d+(?:\.\d+)?)s", tb_text, re.IGNORECASE)
+                                wait_s = (float(m.group(1)) + 3.0) if m else 50.0
+                                wait_s = min(max(wait_s, 15.0), 65.0)
+                                print(f"  [rate-limit backoff] intent #{intent['id']} attempt {attempt + 1}, waiting {wait_s:.0f}s...")
+                                await asyncio.sleep(wait_s)
+                                continue
+                            raise
+                    assert res is not None
                     intent_results.append(res)
                     status = "PASS" if res["passed"] else "FAIL"
                     print(

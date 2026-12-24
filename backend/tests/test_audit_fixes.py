@@ -248,7 +248,7 @@ async def test_xff_ip_extraction_and_expired_token_pruning(client):
                 id=old_uid,
                 email=f"stale-{old_uid[:8]}@twiggy.eval",
                 name="Old Eval",
-                password_hash="x",
+                password_hash="!disabled",
                 address="addr",
                 city="Bengaluru",
                 lat=12.97,
@@ -260,6 +260,7 @@ async def test_xff_ip_extraction_and_expired_token_pruning(client):
                 created_at=datetime.now(timezone.utc) - timedelta(days=10),
             )
         )
+        await db.flush()
         db.add(
             ApiToken(
                 id=old_tok_id,

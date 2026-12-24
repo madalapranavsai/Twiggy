@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import ipaddress
 import os
 from pathlib import Path
 from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
@@ -13,6 +14,11 @@ BUNDLED_DATA_DIR = APP_DIR / "data" / "twiggy_genie_v1"
 ROOT_DATA_DIR = ROOT_DIR / "data" / "twiggy_genie_v1"
 DEFAULT_DATA_DIR = BUNDLED_DATA_DIR if BUNDLED_DATA_DIR.exists() else ROOT_DATA_DIR
 DEFAULT_SQLITE_PATH = BACKEND_DIR / "twiggy.db"
+
+_LOCAL_DB_HOSTS = {"localhost", "127.0.0.1", "::1", "postgres", "db"}
+_SSL_ENABLED_MODES = {"require", "verify-ca", "verify-full"}
+_SSL_TRUTHY = {"require", "true", "1"}
+_MANAGED_PG_SUFFIXES = (".neon.tech", ".supabase.co", ".supabase.com", ".render.com")
 
 
 class Settings(BaseSettings):
@@ -32,7 +38,47 @@ class Settings(BaseSettings):
     avg_delivery_speed_kmph: float = 25.0
     pickup_buffer_minutes: int = 3
     eval_token_rate_limit_per_min: int = 120
+    eval_chat_rate_limit_per_min: int = 20
+    seed_demo_user: bool | None = None
+    demo_user_password: str = ""
+    enable_demo_endpoints: bool | None = None
+    trusted_proxies: str = "127.0.0.1/32,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16"
+    mcp_allowed_hosts: str = ""
     data_dir: str = str(DEFAULT_DATA_DIR)
+
+    @property
+    def is_production_db(self) -> bool:
+        raw = (self.database_url or "").strip().lower()
+        return bool(raw) and not raw.startswith("sqlite")
+
+    @property
+    def should_seed_demo_user(self) -> bool:
+        if self.seed_demo_user is not None:
+            return self.seed_demo_user
+        return not self.is_production_db
+
+    @property
+    def demo_endpoints_enabled(self) -> bool:
+        if self.enable_demo_endpoints is not None:
+            return self.enable_demo_endpoints
+        return not self.is_production_db
+
+    @property
+    def trusted_proxy_networks(self) -> list[ipaddress.IPv4Network | ipaddress.IPv6Network]:
+        nets: list[ipaddress.IPv4Network | ipaddress.IPv6Network] = []
+        for entry in (self.trusted_proxies or "").split(","):
+            item = entry.strip()
+            if not item:
+                continue
+            try:
+                nets.append(ipaddress.ip_network(item, strict=False))
+            except ValueError:
+                continue
+        return nets
+
+    @property
+    def mcp_allowed_host_list(self) -> list[str]:
+        return [h.strip() for h in (self.mcp_allowed_hosts or "").split(",") if h.strip()]
 
     @property
     def async_database_url(self) -> str:
@@ -54,19 +100,24 @@ class Settings(BaseSettings):
 
     @property
     def database_requires_ssl(self) -> bool:
-        raw = (self.database_url or "").lower()
-        if not raw or raw.startswith("sqlite"):
+        raw = (self.database_url or "").strip()
+        if not raw or raw.lower().startswith("sqlite"):
             return False
-        if "sslmode=disable" in raw or "localhost" in raw or "127.0.0.1" in raw or "@postgres:" in raw or "@db:" in raw:
+        parsed = urlparse(raw)
+        host = (parsed.hostname or "").lower()
+        params = {k.lower(): v.strip().lower() for k, v in parse_qsl(parsed.query)}
+        sslmode = params.get("sslmode", "")
+        ssl_param = params.get("ssl", "")
+        if sslmode == "disable" or ssl_param in {"false", "0", "disable"}:
             return False
-        return (
-            "sslmode=require" in raw
-            or "ssl=require" in raw
-            or "neon.tech" in raw
-            or "supabase.co" in raw
-            or "supabase.com" in raw
-            or "render.com" in raw
-        )
+        if sslmode in _SSL_ENABLED_MODES or ssl_param in _SSL_TRUTHY:
+            return True
+        if not host or host in _LOCAL_DB_HOSTS:
+            return False
+        if any(host.endswith(suffix) for suffix in _MANAGED_PG_SUFFIXES):
+            return True
+        # Default to TLS for non-local Postgres hosts unless explicitly disabled
+        return True
 
     @property
     def cors_origin_list(self) -> list[str]:

@@ -31,9 +31,12 @@ def _authed(test_app, token: str) -> httpx2.AsyncClient:
 
 @pytest.mark.asyncio
 async def test_mcp_options_cors_preflight(client):
-    r = await client.options("/mcp")
-    assert r.status_code == 204
-    assert r.headers.get("access-control-allow-origin") == "*"
+    r_ok = await client.options("/mcp", headers={"Origin": "http://localhost:3000"})
+    assert r_ok.status_code == 204
+    assert r_ok.headers.get("access-control-allow-origin") == "http://localhost:3000"
+
+    r_bad = await client.options("/mcp", headers={"Origin": "https://evil.example"})
+    assert r_bad.status_code == 403
 
 
 @pytest.mark.asyncio

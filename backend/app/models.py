@@ -10,6 +10,7 @@ from sqlalchemy import (
     JSON,
     String,
     Text,
+    UniqueConstraint,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -48,6 +49,7 @@ class ApiToken(Base):
     )
     kind: Mapped[str] = mapped_column(String(16), nullable=False, default="session")
     expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
@@ -107,6 +109,7 @@ class Cart(Base):
 
 class CartItem(Base):
     __tablename__ = "cart_items"
+    __table_args__ = (UniqueConstraint("cart_id", "dish_id", name="uq_cart_dish"),)
 
     id: Mapped[str] = mapped_column(String(64), primary_key=True)
     cart_id: Mapped[str] = mapped_column(
@@ -199,7 +202,7 @@ class ChatMessage(Base):
 class GroupSession(Base):
     __tablename__ = "group_sessions"
 
-    code: Mapped[str] = mapped_column(String(16), primary_key=True)
+    code: Mapped[str] = mapped_column(String(64), primary_key=True)
     host_user_id: Mapped[str] = mapped_column(
         String(64), ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=False
     )
@@ -208,6 +211,7 @@ class GroupSession(Base):
     city: Mapped[str] = mapped_column(String(64), nullable=False)
     title: Mapped[str] = mapped_column(String(160), nullable=False, default="Group Feast")
     status: Mapped[str] = mapped_column(String(16), nullable=False, default="OPEN")
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
     items: Mapped[list["GroupSessionItem"]] = relationship(
@@ -220,7 +224,7 @@ class GroupSessionItem(Base):
 
     id: Mapped[str] = mapped_column(String(64), primary_key=True)
     session_code: Mapped[str] = mapped_column(
-        String(16), ForeignKey("group_sessions.code", ondelete="CASCADE"), index=True, nullable=False
+        String(64), ForeignKey("group_sessions.code", ondelete="CASCADE"), index=True, nullable=False
     )
     participant_name: Mapped[str] = mapped_column(String(120), nullable=False)
     participant_diet: Mapped[str] = mapped_column(String(32), nullable=False, default="nonveg")

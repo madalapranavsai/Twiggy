@@ -2,8 +2,9 @@ from __future__ import annotations
 
 import contextvars
 import json
-from typing import Any
+from typing import Annotated, Any
 
+from fastapi import HTTPException
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
@@ -11,7 +12,8 @@ from mcp.server.transport_security import TransportSecuritySettings
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 
-from app.auth import extract_bearer_token, resolve_user_from_token
+from app.auth import check_rate_limit, extract_bearer_token, resolve_user_from_token
+from app.config import settings
 from app import db as db_module
 from app.guardrails import GuardrailError
 from app.models import User
@@ -107,19 +109,19 @@ mcp_server = MCPServer(
     ),
 )
 async def mcp_search_restaurants(
-    query: str | None = None,
-    city: str | None = None,
-    cuisine: str | None = None,
+    query: Annotated[str | None, Field(max_length=200)] = None,
+    city: Annotated[str | None, Field(max_length=64)] = None,
+    cuisine: Annotated[str | None, Field(max_length=64)] = None,
     veg_only: bool = False,
     jain_only: bool = False,
-    max_price: int | None = None,
-    min_rating: float | None = None,
-    max_eta_minutes: int | None = None,
-    min_spice: int | None = None,
-    max_spice: int | None = None,
-    exclude_allergens: list[str] | None = None,
+    max_price: Annotated[int | None, Field(ge=1, le=50000)] = None,
+    min_rating: Annotated[float | None, Field(ge=0.0, le=5.0)] = None,
+    max_eta_minutes: Annotated[int | None, Field(ge=1, le=300)] = None,
+    min_spice: Annotated[int | None, Field(ge=1, le=5)] = None,
+    max_spice: Annotated[int | None, Field(ge=1, le=5)] = None,
+    exclude_allergens: Annotated[list[str] | None, Field(max_length=20)] = None,
     include_closed: bool = False,
-    limit: int = 8,
+    limit: Annotated[int, Field(ge=1, le=20)] = 8,
 ) -> SearchRestaurantsOutput:
     return await _run_user_tool(
         svc_search_restaurants,
@@ -147,10 +149,10 @@ async def mcp_search_restaurants(
     ),
 )
 async def mcp_get_menu(
-    restaurant_id: str,
+    restaurant_id: Annotated[str, Field(min_length=1, max_length=32)],
     only_safe: bool = False,
-    max_price: int | None = None,
-    query: str | None = None,
+    max_price: Annotated[int | None, Field(ge=1, le=50000)] = None,
+    query: Annotated[str | None, Field(max_length=200)] = None,
 ) -> MenuOutput:
     return await _run_user_tool(
         svc_get_menu,
@@ -170,7 +172,7 @@ async def mcp_get_menu(
     ),
 )
 async def mcp_add_to_cart(
-    dish_id: str,
+    dish_id: Annotated[str, Field(min_length=1, max_length=32)],
     quantity: int = 1,
     replace_cart: bool = False,
     set_quantity: bool = False,
@@ -274,26 +276,59 @@ async def mcp_get_past_orders(limit: int = 5) -> PastOrdersOutput:
     return await _run_user_tool(_fetch, limit=limit)
 
 
+def _resolve_allowed_origin(origin: str | None) -> str | None:
+    """Validate browser Origin against settings.cors_origin_list (MCP Streamable HTTP spec)."""
+    if not origin:
+        return None
+    allowed = settings.cors_origin_list
+    if allowed == ["*"]:
+        return origin
+    return origin if origin in allowed else ""
+
+
 def create_mcp_runtime() -> tuple[StreamableHTTPSessionManager, "AuthenticatedMcpASGIApp"]:
     """Creates a fresh StreamableHTTPSessionManager + auth wrapper per FastAPI app instance."""
+    configured_hosts = settings.mcp_allowed_host_list
+    if configured_hosts:
+        allowed_hosts = list(
+            dict.fromkeys(
+                configured_hosts + ["twiggy-internal", "testserver", "localhost:*", "127.0.0.1:*"]
+            )
+        )
+        sec_settings = TransportSecuritySettings(
+            enable_dns_rebinding_protection=True,
+            allowed_hosts=allowed_hosts,
+            allowed_origins=settings.cors_origin_list if settings.cors_origin_list != ["*"] else [],
+        )
+    else:
+        # Origin header allowlist is always enforced in AuthenticatedMcpASGIApp below
+        sec_settings = TransportSecuritySettings(enable_dns_rebinding_protection=False)
     manager = StreamableHTTPSessionManager(
         app=mcp_server._lowlevel_server,
         stateless=True,
         json_response=False,
-        security_settings=TransportSecuritySettings(enable_dns_rebinding_protection=False),
+        security_settings=sec_settings,
     )
     return manager, AuthenticatedMcpASGIApp(manager)
 
 
-async def _send_json_response(send, status: int, payload: dict, extra_headers: list[tuple[bytes, bytes]] | None = None) -> None:
+async def _send_json_response(
+    send,
+    status: int,
+    payload: dict,
+    extra_headers: list[tuple[bytes, bytes]] | None = None,
+    allowed_origin: str | None = None,
+) -> None:
     body = json.dumps(payload).encode("utf-8")
     headers = [
         (b"content-type", b"application/json"),
         (b"content-length", str(len(body)).encode("ascii")),
-        (b"access-control-allow-origin", b"*"),
         (b"access-control-allow-headers", b"Authorization, Content-Type, Accept, Mcp-Session-Id, MCP-Protocol-Version"),
         (b"access-control-allow-methods", b"GET, POST, DELETE, OPTIONS"),
     ]
+    if allowed_origin:
+        headers.append((b"access-control-allow-origin", allowed_origin.encode("latin-1")))
+        headers.append((b"vary", b"Origin"))
     if extra_headers:
         headers.extend(extra_headers)
     await send({"type": "http.response.start", "status": status, "headers": headers})
@@ -303,7 +338,7 @@ async def _send_json_response(send, status: int, payload: dict, extra_headers: l
 class AuthenticatedMcpASGIApp:
     """
     ASGI wrapper around StreamableHTTPSessionManager enforcing per-user Bearer token
-    authentication on /mcp before any MCP method or tool executes.
+    authentication, Origin allowlisting, and rate limiting on /mcp before any tool executes.
     """
 
     def __init__(self, manager: StreamableHTTPSessionManager) -> None:
@@ -313,26 +348,40 @@ class AuthenticatedMcpASGIApp:
         if scope["type"] != "http":
             return
 
-        method = scope.get("method", "GET").upper()
-        if method == "OPTIONS":
-            await send(
-                {
-                    "type": "http.response.start",
-                    "status": 204,
-                    "headers": [
-                        (b"access-control-allow-origin", b"*"),
-                        (b"access-control-allow-headers", b"Authorization, Content-Type, Accept, Mcp-Session-Id, MCP-Protocol-Version"),
-                        (b"access-control-allow-methods", b"GET, POST, DELETE, OPTIONS"),
-                    ],
-                }
-            )
-            await send({"type": "http.response.body", "body": b""})
-            return
-
         headers_dict = {
             k.decode("latin-1").lower(): v.decode("latin-1")
             for k, v in scope.get("headers", [])
         }
+        req_origin = headers_dict.get("origin")
+        allowed_origin = _resolve_allowed_origin(req_origin)
+        if req_origin and not allowed_origin:
+            await _send_json_response(
+                send,
+                403,
+                {
+                    "jsonrpc": "2.0",
+                    "error": {
+                        "code": -32003,
+                        "message": "Forbidden: Origin is not allowed to access /mcp.",
+                    },
+                    "id": None,
+                },
+            )
+            return
+
+        method = scope.get("method", "GET").upper()
+        if method == "OPTIONS":
+            opt_headers = [
+                (b"access-control-allow-headers", b"Authorization, Content-Type, Accept, Mcp-Session-Id, MCP-Protocol-Version"),
+                (b"access-control-allow-methods", b"GET, POST, DELETE, OPTIONS"),
+            ]
+            if allowed_origin:
+                opt_headers.append((b"access-control-allow-origin", allowed_origin.encode("latin-1")))
+                opt_headers.append((b"vary", b"Origin"))
+            await send({"type": "http.response.start", "status": 204, "headers": opt_headers})
+            await send({"type": "http.response.body", "body": b""})
+            return
+
         raw_token = extract_bearer_token(headers_dict.get("authorization"))
         if not raw_token:
             await _send_json_response(
@@ -347,11 +396,14 @@ class AuthenticatedMcpASGIApp:
                     "id": None,
                 },
                 extra_headers=[(b"www-authenticate", b'Bearer realm="twiggy-mcp"')],
+                allowed_origin=allowed_origin,
             )
             return
 
         async with db_module.async_session_factory() as db:
-            user = await resolve_user_from_token(db, raw_token)
+            user = await resolve_user_from_token(
+                db, raw_token, allowed_kinds={"mcp", "session", "eval"}
+            )
         if not user:
             await _send_json_response(
                 send,
@@ -365,16 +417,37 @@ class AuthenticatedMcpASGIApp:
                     "id": None,
                 },
                 extra_headers=[(b"www-authenticate", b'Bearer realm="twiggy-mcp"')],
+                allowed_origin=allowed_origin,
             )
             return
 
-        # Inject CORS headers onto MCP responses so browser MCP Inspector works seamlessly
+        try:
+            check_rate_limit(
+                f"mcp:{user.id}",
+                120,
+                "MCP rate limit exceeded. Please retry shortly.",
+            )
+        except HTTPException as exc:
+            await _send_json_response(
+                send,
+                429,
+                {
+                    "jsonrpc": "2.0",
+                    "error": {"code": -32029, "message": str(exc.detail)},
+                    "id": None,
+                },
+                allowed_origin=allowed_origin,
+            )
+            return
+
+        # Inject explicit Origin CORS headers onto MCP responses when an allowed Origin is present
         async def cors_send(message) -> None:
             if message["type"] == "http.response.start":
                 hdrs = list(message.get("headers", []))
                 existing = {k.lower() for k, _ in hdrs}
-                if b"access-control-allow-origin" not in existing:
-                    hdrs.append((b"access-control-allow-origin", b"*"))
+                if allowed_origin and b"access-control-allow-origin" not in existing:
+                    hdrs.append((b"access-control-allow-origin", allowed_origin.encode("latin-1")))
+                    hdrs.append((b"vary", b"Origin"))
                 if b"access-control-expose-headers" not in existing:
                     hdrs.append((b"access-control-expose-headers", b"Mcp-Session-Id, MCP-Protocol-Version"))
                 message = {**message, "headers": hdrs}

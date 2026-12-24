@@ -172,7 +172,6 @@ export interface GroupSession {
     id: string;
     participant_name: string;
     participant_diet: string;
-    participant_allergens: string[];
     dish_id: string;
     dish_name: string;
     unit_price: number;

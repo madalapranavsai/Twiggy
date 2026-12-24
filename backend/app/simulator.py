@@ -6,13 +6,13 @@ import uuid
 from collections import defaultdict
 from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.config import settings
 from app import db as db_module
-from app.models import ApiToken, Order, OrderEvent, User
+from app.models import ApiToken, GroupSession, Order, OrderEvent, OrderPreview, User
 
 
 LIFECYCLE_STAGES = [
@@ -35,13 +35,21 @@ STAGE_NOTES = {
 }
 
 
+MAX_SUBSCRIBERS_PER_USER = 5
+
+
 class OrderEventBus:
     """In-process pub/sub fan-out pushing live order_status events to SSE clients."""
 
     def __init__(self) -> None:
         self._subscribers: dict[str, set[asyncio.Queue]] = defaultdict(set)
 
+    def can_subscribe(self, user_id: str) -> bool:
+        return len(self._subscribers.get(user_id, ())) < MAX_SUBSCRIBERS_PER_USER
+
     def subscribe(self, user_id: str) -> asyncio.Queue:
+        if not self.can_subscribe(user_id):
+            raise RuntimeError("Too many concurrent SSE streams for this user.")
         q: asyncio.Queue = asyncio.Queue(maxsize=100)
         self._subscribers[user_id].add(q)
         return q
@@ -76,7 +84,16 @@ def compute_remaining_eta(order: Order) -> int:
     return max(1, round(order.eta_minutes * fraction_left))
 
 
-async def advance_order_one_stage(db: AsyncSession, order: Order) -> bool:
+async def advance_order_one_stage(
+    db: AsyncSession,
+    order: Order,
+    *,
+    pending_events: list[tuple[str, dict]] | None = None,
+) -> bool:
+    """
+    Atomically advances an order one stage using optimistic status matching so
+    concurrent cancellations and advances cannot overwrite or resurrect each other.
+    """
     if order.status in ("DELIVERED", "CANCELLED"):
         return False
     if order.status not in LIFECYCLE_STAGES:
@@ -85,8 +102,19 @@ async def advance_order_one_stage(db: AsyncSession, order: Order) -> bool:
     if idx + 1 >= len(LIFECYCLE_STAGES):
         return False
 
+    current_status = order.status
     next_status = LIFECYCLE_STAGES[idx + 1]
     now = datetime.now(timezone.utc)
+
+    res = await db.execute(
+        update(Order)
+        .where(Order.id == order.id, Order.status == current_status)
+        .values(status=next_status, updated_at=now)
+        .execution_options(synchronize_session=False)
+    )
+    if res.rowcount != 1:
+        return False
+
     order.status = next_status
     order.updated_at = now
     ev = OrderEvent(
@@ -99,22 +127,29 @@ async def advance_order_one_stage(db: AsyncSession, order: Order) -> bool:
     db.add(ev)
     await db.flush()
 
-    order_event_bus.publish(
-        order.user_id,
-        {
-            "event": "order_status",
-            "order_id": order.id,
-            "restaurant_name": order.restaurant_name,
-            "status": next_status,
-            "note": STAGE_NOTES[next_status],
-            "remaining_eta_minutes": compute_remaining_eta(order),
-            "timestamp": now.isoformat(),
-        },
-    )
+    payload = {
+        "event": "order_status",
+        "order_id": order.id,
+        "restaurant_name": order.restaurant_name,
+        "status": next_status,
+        "note": STAGE_NOTES[next_status],
+        "remaining_eta_minutes": compute_remaining_eta(order),
+        "timestamp": now.isoformat(),
+    }
+    if pending_events is not None:
+        pending_events.append((order.user_id, payload))
+    else:
+        # Caller did not supply a post-commit list; still allow explicit publish after commit
+        order_event_bus.publish(order.user_id, payload)
     return True
 
 
-async def sync_order_by_elapsed_time(db: AsyncSession, order: Order) -> bool:
+async def sync_order_by_elapsed_time(
+    db: AsyncSession,
+    order: Order,
+    *,
+    pending_events: list[tuple[str, dict]] | None = None,
+) -> bool:
     """
     Deterministic time-based advancement so lifecycle stays accurate across
     restarts or rapid track_order calls.
@@ -128,7 +163,7 @@ async def sync_order_by_elapsed_time(db: AsyncSession, order: Order) -> bool:
     curr_idx = LIFECYCLE_STAGES.index(order.status) if order.status in LIFECYCLE_STAGES else 0
     changed = False
     while curr_idx < target_idx:
-        if await advance_order_one_stage(db, order):
+        if await advance_order_one_stage(db, order, pending_events=pending_events):
             changed = True
             curr_idx += 1
         else:
@@ -136,13 +171,27 @@ async def sync_order_by_elapsed_time(db: AsyncSession, order: Order) -> bool:
     return changed
 
 
+def publish_pending_events(events: list[tuple[str, dict]]) -> None:
+    for user_id, payload in events:
+        order_event_bus.publish(user_id, payload)
+
+
 async def prune_expired_tokens_and_eval_users(db: AsyncSession) -> None:
-    """Deletes expired API tokens and eval users older than 7 days to keep DB lean."""
+    """Deletes expired/revoked tokens, stale previews/groups, and old eval users."""
     now = datetime.now(timezone.utc)
     await db.execute(
         delete(ApiToken).where(
-            ApiToken.expires_at.is_not(None),
-            ApiToken.expires_at <= now,
+            (ApiToken.expires_at.is_not(None) & (ApiToken.expires_at <= now))
+            | (ApiToken.revoked_at.is_not(None) & (ApiToken.revoked_at <= now - timedelta(days=1)))
+        )
+    )
+    await db.execute(
+        delete(OrderPreview).where(OrderPreview.expires_at <= now - timedelta(days=1))
+    )
+    await db.execute(
+        delete(GroupSession).where(
+            GroupSession.expires_at.is_not(None),
+            GroupSession.expires_at <= now,
         )
     )
     cutoff = now - timedelta(days=7)
@@ -156,6 +205,7 @@ async def run_simulator_loop(stop_event: asyncio.Event) -> None:
     last_prune = time.monotonic()
     while not stop_event.is_set():
         try:
+            pending_events: list[tuple[str, dict]] = []
             async with db_module.async_session_factory() as db:
                 res = await db.execute(
                     select(Order)
@@ -165,7 +215,7 @@ async def run_simulator_loop(stop_event: asyncio.Event) -> None:
                 active_orders = res.scalars().all()
                 any_changed = False
                 for order in active_orders:
-                    if await sync_order_by_elapsed_time(db, order):
+                    if await sync_order_by_elapsed_time(db, order, pending_events=pending_events):
                         any_changed = True
                 if (time.monotonic() - last_prune) >= 3600.0:
                     await prune_expired_tokens_and_eval_users(db)
@@ -173,6 +223,7 @@ async def run_simulator_loop(stop_event: asyncio.Event) -> None:
                     any_changed = True
                 if any_changed:
                     await db.commit()
+                    publish_pending_events(pending_events)
         except Exception:
             # Keep background loop resilient even during transient DB reconnects
             pass

@@ -15,6 +15,8 @@ services:
       - key: GEMINI_MODEL
         value: gemini-2.5-flash
       - key: CORS_ORIGINS
-        value: "*"
+        sync: false
+      - key: FORWARDED_ALLOW_IPS
+        value: 127.0.0.1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16
       - key: SIMULATOR_STAGE_SECONDS
         value: "12"

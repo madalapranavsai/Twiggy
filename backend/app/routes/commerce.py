@@ -8,10 +8,10 @@ from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 from sse_starlette.sse import EventSourceResponse
 
-from app.auth import get_current_user
-from app.config import get_city_defaults
+from app.auth import check_rate_limit, get_client_ip, get_current_user
+from app.config import get_city_defaults, settings
 from app.db import get_db
-from app.guardrails import GuardrailError
+from app.guardrails import GuardrailError, normalize_diet
 from app.models import Order, User
 from app.schemas import (
     CancelOrderOutput,
@@ -38,11 +38,12 @@ from app.services import (
     place_order,
     preview_order,
     remove_from_cart,
+    remove_group_item,
     search_restaurants,
     track_order,
     view_cart,
 )
-from app.simulator import advance_order_one_stage, order_event_bus
+from app.simulator import advance_order_one_stage, order_event_bus, publish_pending_events
 from sqlalchemy import select
 
 
@@ -214,10 +215,16 @@ async def api_orders_sse(
     user: User = Depends(get_current_user),
 ):
     """G3: Live order status updates pushed over SSE into the chat & order tracker."""
-    q = order_event_bus.subscribe(user.id)
+    if not order_event_bus.can_subscribe(user.id):
+        raise HTTPException(
+            status_code=429,
+            detail="Too many concurrent live order streams for this account.",
+        )
 
     async def event_generator():
+        q = None
         try:
+            q = order_event_bus.subscribe(user.id)
             yield {"event": "connected", "data": json.dumps({"user_id": user.id})}
             while True:
                 if await request.is_disconnected():
@@ -228,7 +235,8 @@ async def api_orders_sse(
                 except asyncio.TimeoutError:
                     yield {"event": "ping", "data": "{}"}
         finally:
-            order_event_bus.unsubscribe(user.id, q)
+            if q is not None:
+                order_event_bus.unsubscribe(user.id, q)
 
     return EventSourceResponse(event_generator())
 
@@ -264,6 +272,11 @@ async def api_advance_order(
     db: AsyncSession = Depends(get_db),
 ) -> OrderOut:
     """Helper endpoint for demoing order lifecycle transitions immediately."""
+    if not settings.demo_endpoints_enabled:
+        raise HTTPException(
+            status_code=403,
+            detail="Manual order advancement is disabled in this environment.",
+        )
     order = (
         await db.execute(
             select(Order).where(Order.id == order_id.strip(), Order.user_id == user.id)
@@ -271,8 +284,10 @@ async def api_advance_order(
     ).scalar_one_or_none()
     if not order:
         raise HTTPException(status_code=404, detail="Order not found")
-    await advance_order_one_stage(db, order)
+    pending_events: list[tuple[str, dict]] = []
+    await advance_order_one_stage(db, order, pending_events=pending_events)
     await db.commit()
+    publish_pending_events(pending_events)
     return await track_order(db, user, order_id=order_id)
 
 
@@ -302,7 +317,16 @@ async def api_create_group(
 
 
 @router.get("/groups/{code}", response_model=GroupSessionOut)
-async def api_get_group(code: str, db: AsyncSession = Depends(get_db)) -> GroupSessionOut:
+async def api_get_group(
+    code: str,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+) -> GroupSessionOut:
+    check_rate_limit(
+        f"group_read:{get_client_ip(request)}",
+        60,
+        "Too many group requests. Please retry shortly.",
+    )
     try:
         return await get_group_session(db, code)
     except GuardrailError as err:
@@ -312,11 +336,21 @@ async def api_get_group(code: str, db: AsyncSession = Depends(get_db)) -> GroupS
 @router.get("/groups/{code}/menu")
 async def api_get_group_menu(
     code: str,
+    request: Request,
     diet: str = "nonveg",
     allergens: str = "",
     db: AsyncSession = Depends(get_db),
 ) -> MenuOutput:
     """Public menu for friends joining a group order via shared link, with live guardrail flags."""
+    check_rate_limit(
+        f"group_read:{get_client_ip(request)}",
+        60,
+        "Too many group requests. Please retry shortly.",
+    )
+    try:
+        norm_diet = normalize_diet(diet, strict=True)
+    except ValueError as err:
+        raise HTTPException(status_code=422, detail=str(err))
     try:
         gs = await get_group_session(db, code)
         city, lat, lng, addr = get_city_defaults(gs.city)
@@ -329,8 +363,8 @@ async def api_get_group_menu(
             city=city,
             lat=lat,
             lng=lng,
-            diet=diet,
-            allergens=[a.strip() for a in allergens.split(",") if a.strip()],
+            diet=norm_diet,
+            allergens=[a.strip() for a in allergens.split(",") if a.strip()][:20],
             default_budget=1000,
             kind="guest",
         )
@@ -343,8 +377,14 @@ async def api_get_group_menu(
 async def api_add_group_item(
     code: str,
     body: GroupAddItemRequest,
+    request: Request,
     db: AsyncSession = Depends(get_db),
 ) -> GroupSessionOut:
+    check_rate_limit(
+        f"group_add:{get_client_ip(request)}",
+        30,
+        "Too many group item additions. Please retry shortly.",
+    )
     try:
         return await add_group_item(
             db,
@@ -355,6 +395,19 @@ async def api_add_group_item(
             dish_id=body.dish_id,
             quantity=body.quantity,
         )
+    except GuardrailError as err:
+        raise _handle_guardrail(err)
+
+
+@router.delete("/groups/{code}/items/{item_id}", response_model=GroupSessionOut)
+async def api_remove_group_item(
+    code: str,
+    item_id: str,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> GroupSessionOut:
+    try:
+        return await remove_group_item(db, user, code, item_id)
     except GuardrailError as err:
         raise _handle_guardrail(err)
 

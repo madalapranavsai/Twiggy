@@ -9,6 +9,7 @@ import {
   RefreshCw,
   ShoppingBag,
   ExternalLink,
+  Trash2,
 } from "lucide-react";
 import { apiFetch } from "@/lib/api";
 import type { Cart, GroupSession, RestaurantSummary } from "@/lib/types";
@@ -68,6 +69,20 @@ export function GroupOrderModal({
     if (!session) return;
     const gs = await apiFetch<GroupSession>(`/api/groups/${session.code}`);
     setSession(gs);
+  }
+
+  async function handleRemoveItem(itemId: string) {
+    if (!session) return;
+    setError(null);
+    try {
+      const gs = await apiFetch<GroupSession>(
+        `/api/groups/${session.code}/items/${encodeURIComponent(itemId)}`,
+        { method: "DELETE", token }
+      );
+      setSession(gs);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to remove item");
+    }
   }
 
   async function handleMerge() {
@@ -239,9 +254,20 @@ export function GroupOrderModal({
                             added {it.quantity}× {it.dish_name}
                           </span>
                         </div>
-                        <span className="font-mono font-bold text-[#1C1917]">
-                          ₹{it.line_total}
-                        </span>
+                        <div className="flex items-center gap-2 shrink-0">
+                          <span className="font-mono font-bold text-[#1C1917]">
+                            ₹{it.line_total}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => handleRemoveItem(it.id)}
+                            aria-label={`Remove ${it.dish_name} from group`}
+                            title="Remove item"
+                            className="p-1 rounded-lg text-[#78716C] hover:text-red-600 hover:bg-red-50 transition cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
                       </div>
                     ))}
                   </div>

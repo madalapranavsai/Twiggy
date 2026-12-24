@@ -69,29 +69,33 @@ async def seed_database(db: AsyncSession, data_dir: Path | None = None) -> dict[
         db.add_all(batch)
         await db.flush()
 
-    # Seed a demo user if not present
-    demo_email = "demo@twiggy.in"
-    existing_demo = (
-        await db.execute(select(User).where(User.email == demo_email))
-    ).scalar_one_or_none()
-    if not existing_demo:
-        city, lat, lng, addr = get_city_defaults("Bengaluru")
-        db.add(
-            User(
-                id=str(uuid.uuid4()),
-                email=demo_email,
-                name="Aarav Sharma",
-                password_hash=hash_password("twiggy123"),
-                address=addr,
-                city=city,
-                lat=lat,
-                lng=lng,
-                diet="veg",
-                allergens=["peanut"],
-                default_budget=500,
-                kind="regular",
+    # Seed demo user ONLY when opted in (default: local dev SQLite only; never hardcoded in prod DB)
+    demo_password = settings.demo_user_password.strip() or (
+        "" if settings.is_production_db else "twiggy123"
+    )
+    if settings.should_seed_demo_user and demo_password:
+        demo_email = "demo@twiggy.in"
+        existing_demo = (
+            await db.execute(select(User).where(User.email == demo_email))
+        ).scalar_one_or_none()
+        if not existing_demo:
+            city, lat, lng, addr = get_city_defaults("Bengaluru")
+            db.add(
+                User(
+                    id=str(uuid.uuid4()),
+                    email=demo_email,
+                    name="Aarav Sharma",
+                    password_hash=hash_password(demo_password),
+                    address=addr,
+                    city=city,
+                    lat=lat,
+                    lng=lng,
+                    diet="veg",
+                    allergens=["peanut"],
+                    default_budget=500,
+                    kind="regular",
+                )
             )
-        )
 
     await db.commit()
     return {

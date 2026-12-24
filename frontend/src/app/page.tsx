@@ -231,14 +231,39 @@ export default function HomePage() {
     setUser(profile);
   }
 
-  function handleLogout() {
+  const clearLocalSession = useCallback(() => {
     localStorage.removeItem("twiggy_token");
     localStorage.removeItem("twiggy_mcp_token");
     setToken(null);
+    setMcpToken("");
     setUser(null);
     setMessages([]);
     setCart(EMPTY_CART);
     setOrders([]);
+    setContextInfo(null);
+    setShowProfileModal(false);
+    setShowGroupModal(false);
+  }, []);
+
+  useEffect(() => {
+    function onStorage(ev: StorageEvent) {
+      if (ev.key === "twiggy_token" && !ev.newValue) {
+        clearLocalSession();
+      }
+    }
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
+  }, [clearLocalSession]);
+
+  function handleLogout() {
+    const activeToken = token;
+    clearLocalSession();
+    if (activeToken) {
+      apiFetch("/api/auth/logout", {
+        method: "POST",
+        token: activeToken,
+      }).catch(() => {});
+    }
   }
 
   const sendMessage = useCallback(
