@@ -17,7 +17,15 @@ jobs:
       run:
         working-directory: backend
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Checkout repository (SHA-256 compatible)
+        working-directory: ${{ github.workspace }}
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          AUTH_HEADER="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GITHUB_TOKEN" | base64 -w0)"
+          git -c "http.https://github.com/.extraheader=${AUTH_HEADER}" clone --quiet --no-tags --no-checkout "https://github.com/${GITHUB_REPOSITORY}.git" .
+          git -c "http.https://github.com/.extraheader=${AUTH_HEADER}" fetch --quiet --depth 1 origin "${GITHUB_REF}"
+          git checkout --quiet --force FETCH_HEAD
 
       - name: Set up Python 3.12
         uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
@@ -40,7 +48,15 @@ jobs:
       run:
         working-directory: frontend
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Checkout repository (SHA-256 compatible)
+        working-directory: ${{ github.workspace }}
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          AUTH_HEADER="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GITHUB_TOKEN" | base64 -w0)"
+          git -c "http.https://github.com/.extraheader=${AUTH_HEADER}" clone --quiet --no-tags --no-checkout "https://github.com/${GITHUB_REPOSITORY}.git" .
+          git -c "http.https://github.com/.extraheader=${AUTH_HEADER}" fetch --quiet --depth 1 origin "${GITHUB_REF}"
+          git checkout --quiet --force FETCH_HEAD
 
       - name: Set up Node.js 22
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
@@ -63,7 +79,15 @@ jobs:
     runs-on: ubuntu-latest
     needs: [backend-tests, frontend-build]
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Checkout repository (SHA-256 compatible)
+        working-directory: ${{ github.workspace }}
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          AUTH_HEADER="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GITHUB_TOKEN" | base64 -w0)"
+          git -c "http.https://github.com/.extraheader=${AUTH_HEADER}" clone --quiet --no-tags --no-checkout "https://github.com/${GITHUB_REPOSITORY}.git" .
+          git -c "http.https://github.com/.extraheader=${AUTH_HEADER}" fetch --quiet --depth 1 origin "${GITHUB_REF}"
+          git checkout --quiet --force FETCH_HEAD
 
       - name: Build backend Docker image
         run: docker build -f backend/Dockerfile backend
