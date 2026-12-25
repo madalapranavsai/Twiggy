@@ -35,3 +35,9 @@ asyncio_default_fixture_loop_scope = "module"
 asyncio_default_test_loop_scope = "module"
 testpaths = ["tests"]
 pythonpath = ["."]
+
+[tool.coverage.run]
+# SQLAlchemy async uses greenlets; without greenlet concurrency tracking,
+# coverage.py's ctrace core (default on Python <=3.12) loses trace hooks across
+# `await db.execute(...)` switches and under-reports async service coverage.
+concurrency = ["greenlet", "thread"]
