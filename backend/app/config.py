@@ -120,6 +120,27 @@ class Settings(BaseSettings):
         return True
 
     @property
+    def database_ssl_verify(self) -> bool:
+        """
+        Follow PostgreSQL libpq semantics: verify-full/verify-ca strictly verify
+        CA + hostname; explicit sslmode=require (and Supabase Supavisor poolers
+        which present Supabase's internal CA) encrypt TLS without rejecting
+        Supabase's pooler CA chain.
+        """
+        raw = (self.database_url or "").strip()
+        if not raw:
+            return True
+        parsed = urlparse(raw)
+        host = (parsed.hostname or "").lower()
+        params = {k.lower(): v.strip().lower() for k, v in parse_qsl(parsed.query)}
+        sslmode = params.get("sslmode", "")
+        if sslmode in {"verify-full", "verify-ca"}:
+            return True
+        if sslmode == "require" or host.endswith(".pooler.supabase.com"):
+            return False
+        return True
+
+    @property
     def cors_origin_list(self) -> list[str]:
         raw = self.cors_origins.strip()
         if raw == "*":

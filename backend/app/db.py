@@ -34,6 +34,9 @@ def build_engine(database_url: str | None = None) -> AsyncEngine:
         }
         if database_url is None and settings.database_requires_ssl:
             ctx = ssl.create_default_context()
+            if not settings.database_ssl_verify:
+                ctx.check_hostname = False
+                ctx.verify_mode = ssl.CERT_NONE
             connect_args["ssl"] = ctx
         kwargs["connect_args"] = connect_args
         kwargs["pool_pre_ping"] = True
