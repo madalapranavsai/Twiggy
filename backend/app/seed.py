@@ -6,6 +6,7 @@ import uuid
 from pathlib import Path
 
 from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth import hash_password
@@ -97,7 +98,11 @@ async def seed_database(db: AsyncSession, data_dir: Path | None = None) -> dict[
                 )
             )
 
-    await db.commit()
+    try:
+        await db.commit()
+    except IntegrityError:
+        # Another cold-start instance seeded concurrently; roll back cleanly.
+        await db.rollback()
     return {
         "restaurants_inserted": inserted_r,
         "dishes_inserted": inserted_d,
