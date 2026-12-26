@@ -224,22 +224,38 @@ export default function HomePage() {
     refreshAll(token);
 
     const unsubscribe = subscribeOrderStream(token, (data) => {
-      setMessages((prev) => [
-        ...prev,
-        {
-          id: `ord_ev_${Date.now()}_${Math.random()}`,
-          role: "system_order",
-          content: `${data.restaurant_name} (${data.order_id}): ${data.status.replaceAll("_", " ")} — ${data.note}`,
-          order_event: data,
-          created_at: data.timestamp,
-        },
-      ]);
+      const eventKey = `${data.order_id}:${data.status}`;
+      setMessages((prev) => {
+        if (
+          prev.some(
+            (m) =>
+              m.role === "system_order" &&
+              m.order_event &&
+              `${m.order_event.order_id}:${m.order_event.status}` === eventKey
+          )
+        ) {
+          return prev;
+        }
+        return [
+          ...prev,
+          {
+            id: `ord_ev_${Date.now()}_${Math.random()}`,
+            role: "system_order",
+            content: `${data.restaurant_name} (${data.order_id}): ${data.status.replaceAll("_", " ")} — ${data.note}`,
+            order_event: data,
+            created_at: data.timestamp,
+          },
+        ];
+      });
       notify(
         `${data.order_id} · ${data.status.replaceAll("_", " ")}`,
         data.status === "CANCELLED" ? "warn" : "ok"
       );
       apiFetch<Order[]>("/api/orders", { token })
         .then(setOrders)
+        .catch(() => {});
+      apiFetch<ContextSuggestions>("/api/context/suggestions", { token })
+        .then(setContextInfo)
         .catch(() => {});
     });
 
@@ -386,6 +402,9 @@ export default function HomePage() {
           onOrderStatus: () => {
             apiFetch<Order[]>("/api/orders", { token })
               .then(setOrders)
+              .catch(() => {});
+            apiFetch<ContextSuggestions>("/api/context/suggestions", { token })
+              .then(setContextInfo)
               .catch(() => {});
           },
           onDone: () => {

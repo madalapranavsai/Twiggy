@@ -43,8 +43,17 @@ from app.services import (
     track_order,
     view_cart,
 )
-from app.simulator import advance_order_one_stage, order_event_bus, publish_pending_events
+from app.simulator import (
+    STAGE_NOTES,
+    advance_order_one_stage,
+    compute_remaining_eta,
+    order_event_bus,
+    publish_pending_events,
+    sync_order_by_elapsed_time,
+)
+from app import db as db_module
 from sqlalchemy import select
+from sqlalchemy.orm import selectinload
 
 
 router = APIRouter(prefix="/api", tags=["commerce"])
@@ -223,17 +232,81 @@ async def api_orders_sse(
 
     async def event_generator():
         q = None
+        last_seen: dict[str, str] = {}
+        ticks_since_ping = 0
         try:
             q = order_event_bus.subscribe(user.id)
+            # Seed last_seen statuses from DB so reconnects/polling only emit new transitions
+            async with db_module.async_session_factory() as init_session:
+                existing = (
+                    await init_session.execute(
+                        select(Order)
+                        .where(Order.user_id == user.id)
+                        .order_by(Order.placed_at.desc())
+                        .limit(10)
+                    )
+                ).scalars().all()
+                for o in existing:
+                    last_seen[o.id] = o.status
+
             yield {"event": "connected", "data": json.dumps({"user_id": user.id})}
             while True:
                 if await request.is_disconnected():
                     break
                 try:
-                    msg = await asyncio.wait_for(q.get(), timeout=15.0)
+                    msg = await asyncio.wait_for(q.get(), timeout=3.0)
+                    oid = str(msg.get("order_id", ""))
+                    st = str(msg.get("status", ""))
+                    if oid and st and last_seen.get(oid) == st:
+                        continue
+                    if oid and st:
+                        last_seen[oid] = st
+                    ticks_since_ping = 0
                     yield {"event": "order_status", "data": json.dumps(msg)}
                 except asyncio.TimeoutError:
-                    yield {"event": "ping", "data": "{}"}
+                    # DB-backed sync & diff ensures live SSE transitions work even across
+                    # multi-instance serverless deployments (e.g. Vercel Fluid Compute).
+                    emitted = False
+                    try:
+                        async with db_module.async_session_factory() as poll_session:
+                            rows = (
+                                await poll_session.execute(
+                                    select(Order)
+                                    .options(selectinload(Order.events))
+                                    .where(Order.user_id == user.id)
+                                    .order_by(Order.placed_at.desc())
+                                    .limit(10)
+                                )
+                            ).scalars().all()
+                            any_changed = False
+                            for o in rows:
+                                if o.status not in ("DELIVERED", "CANCELLED"):
+                                    if await sync_order_by_elapsed_time(poll_session, o, pending_events=[]):
+                                        any_changed = True
+                            if any_changed:
+                                await poll_session.commit()
+                            for o in rows:
+                                if last_seen.get(o.id) != o.status:
+                                    last_seen[o.id] = o.status
+                                    payload = {
+                                        "event": "order_status",
+                                        "order_id": o.id,
+                                        "restaurant_name": o.restaurant_name,
+                                        "status": o.status,
+                                        "note": STAGE_NOTES.get(o.status, f"Order is {o.status}."),
+                                        "remaining_eta_minutes": compute_remaining_eta(o),
+                                        "timestamp": o.updated_at.isoformat(),
+                                    }
+                                    emitted = True
+                                    ticks_since_ping = 0
+                                    yield {"event": "order_status", "data": json.dumps(payload)}
+                    except Exception:
+                        pass
+                    if not emitted:
+                        ticks_since_ping += 1
+                        if ticks_since_ping >= 5:
+                            ticks_since_ping = 0
+                            yield {"event": "ping", "data": "{}"}
         finally:
             if q is not None:
                 order_event_bus.unsubscribe(user.id, q)

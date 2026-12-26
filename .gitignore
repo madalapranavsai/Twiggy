@@ -21,3 +21,6 @@ frontend/out/
 .env.local
 .DS_Store
 *.log
+
+# Local knowledge graph output
+graphify-out/

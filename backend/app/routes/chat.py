@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 
@@ -69,6 +70,8 @@ async def chat_sse(
                     "event": ev["event"],
                     "data": json.dumps(ev["data"]),
                 }
+                if ev["event"] == "token":
+                    await asyncio.sleep(0.012)
         except Exception:
             logger.exception("Error while streaming Genie turn for user %s", user.id)
             yield {
