@@ -2,7 +2,7 @@
 
 ## 1. System Overview
 
-Twiggy Genie exposes a single source of truth across three surfaces — a Commerce REST API, a Streamable HTTP MCP Server (`/mcp`), and the Genie Web Agent — backed by one domain service layer and one relational database (Neon Postgres in production, async SQLite for zero-config local dev & `pytest`).
+Twiggy Genie exposes a single source of truth across three surfaces — a Commerce REST API, a Streamable HTTP MCP Server (`/mcp`), and the Genie Web Agent — backed by one domain service layer and one relational database (Supabase Postgres in production, async SQLite for zero-config local dev & `pytest`).
 
 ```mermaid
 flowchart TB
@@ -22,7 +22,7 @@ flowchart TB
         SVC["Domain Services & Code Guardrails (allergens, diet, budget, confirmation, sanitizer)"]
     end
 
-    subgraph DB["PostgreSQL (Neon)"]
+    subgraph DB["PostgreSQL (Supabase — twiggy schema)"]
         PG[("users, api_tokens, restaurants, dishes, carts, order_previews, orders, order_events, group_sessions, chat_messages")]
     end
 
@@ -159,8 +159,33 @@ Genie (`backend/app/agent.py`) runs a Gemini 2.5 Flash function-calling loop ove
 
 ---
 
-## 9. Deployment Architecture
+## 9. Key Architectural Trade-offs
 
-- **Database**: Neon or Supabase Postgres (`DATABASE_URL=postgresql+asyncpg://...`, with automatic TLS and `statement_cache_size=0` for PgBouncer compatibility).
-- **Backend (FastAPI + MCP + Simulator)**: Deployed via `backend/Dockerfile` on Render (`render.yaml`) — persistent process keeps the order simulator & SSE streams alive, with `.github/workflows/keepalive.yml` pinging `/health`.
-- **Frontend (Next.js 16)**: Deployed on Vercel (`Root Directory: frontend`) with `BACKEND_URL` pointing to the Render backend URL, so one public `https://your-app.vercel.app` URL serves the UI, `/api/*`, `/api/eval/token`, `/health`, and Streamable HTTP `/mcp`.
+1. **Stateless Streamable HTTP MCP (`stateless=True`) vs. Stateful Sessions**
+   - *Choice:* Stateless Streamable HTTP (`StreamableHTTPSessionManager(stateless=True)`) with Bearer token auth resolved per request into a `ContextVar`.
+   - *Trade-off:* Scales cleanly across serverless instances (Vercel Fluid Compute) with zero sticky-session requirement and zero lost sessions on cold restarts, at the cost of one lightweight indexed token lookup per MCP request.
+
+2. **Deterministic Timestamp-Synced Simulator + DB-Diff SSE vs. Dedicated Worker Queue**
+   - *Choice:* `sync_order_by_elapsed_time()` computes order stage transitions deterministically from `placed_at`, paired with a 3-second DB-backed diff inside `/api/orders/stream` and an in-process `OrderEventBus` for instant local fan-out.
+   - *Trade-off:* Guarantees accurate `PLACED → ACCEPTED → PREPARING → OUT_FOR_DELIVERY → DELIVERED` transitions and live SSE chat pushes even across serverless cold starts or multi-instance Fluid Compute without operating Redis/Celery. At large production scale, fan-out would move to Redis Pub/Sub or a durable workflow queue.
+
+3. **Single-Restaurant Cart Lock vs. Multi-Restaurant Carts**
+   - *Choice:* One active cart per user bound to one `restaurant_id` (adding from a new restaurant replaces or prompts to replace the cart).
+   - *Trade-off:* Keeps delivery ETA, delivery fee (₹29 / free ≥ ₹499), closed-kitchen checks, and canonical `cart_hash` deterministic — matching real Indian delivery apps (Swiggy/Zomato) — at the expense of splitting multi-kitchen orders into separate checkouts.
+
+4. **Defense-in-Depth Regex + Structural Sanitization vs. LLM-Only Injection Guard**
+   - *Choice:* Deterministic `sanitize_untrusted_text()` + `<untrusted_context_data>` prompt framing + structural immunity (`place_order` accepts no `delivery_address` parameter and requires a server-issued `confirmation_id` + pre-turn action binding).
+   - *Trade-off:* Zero latency or token overhead and architectural immunity to address-hijack or silent-checkout attacks, acknowledging that novel non-directive social-engineering text could bypass regex alone — which is why all safety-critical invariants (diet, allergens, closed kitchens, >₹2,000, confirmation) are enforced in code rather than prompts.
+
+---
+
+## 10. Deployment Architecture
+
+- **Live Single-URL Platform (Vercel Services — `vercel.json`, `fluid: true`, `bom1` Mumbai)**:
+  - **`backend` service** (`root: "backend"`, `entrypoint: "app/main.py"`): FastAPI + Streamable HTTP `/mcp` + Genie agent running on Python Fluid Compute (300s duration, zero free-tier sleep), receiving `/api/(.*)`, `/mcp`, `/mcp/(.*)`, and `/health` via top-level Vercel rewrites.
+  - **`frontend` service** (`root: "frontend"`): Next.js 16 App Router UI + static assets receiving `/(.*)`, keeping UI, REST API, SSE streams, and `/mcp` under one origin (`https://twiggy-genie-five-dun.vercel.app`).
+- **Database (Supabase Postgres — `ap-south-1` Mumbai)**:
+  - Isolated `twiggy` schema owned by dedicated `twiggy_app` role over Supavisor transaction pooling (`:6543`, `statement_cache_size=0`, libpq `sslmode=require` TLS). Pre-seeded with all 120 restaurants, 3,000 dishes, and optional demo account (`SEED_DEMO_USER=true`).
+  - `.github/workflows/keepalive.yml` pings `/health` every 10 minutes to prevent free-tier Supabase inactivity pauses.
+- **Container Alternative (`render.yaml` + `backend/Dockerfile`)**:
+  - Kept ready for standalone container deployments on Render alongside separate Vercel frontend hosting (via Next.js streaming Route Handler proxies in `frontend/src/lib/proxy.ts`).

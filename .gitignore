@@ -24,3 +24,5 @@ frontend/out/
 
 # Local knowledge graph output
 graphify-out/
+.vercel
+.env*

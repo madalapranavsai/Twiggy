@@ -64,11 +64,16 @@ Response:
 }
 ```
 
-### 2. Demo Account (Local Dev) & Web Sign-Up
+### 2. Live Demo Account & Web Sign-Up
 
-On local SQLite dev runs (`DATABASE_URL` unset), a demo user is seeded automatically (`demo@twiggy.in` / `twiggy123`, Bengaluru · Veg · Peanut Allergy · ₹500 budget). On production PostgreSQL (`DATABASE_URL` set), demo seeding is disabled by default unless explicitly opted in via `SEED_DEMO_USER=true` + `DEMO_USER_PASSWORD=...` — visitors can create a personal account in 10 seconds directly from the sign-up screen.
+On the live deployment (**https://twiggy-genie-five-dun.vercel.app**), evaluators can log in immediately in one click using **Continue with Demo Account**:
+- **Email:** `demo@twiggy.in`
+- **Password:** `twiggy123`
+- **Profile:** Aarav Sharma · Bengaluru · Pure Veg · Peanut Allergy · ₹500 default budget
 
-Inside the web app, click **Profile & MCP → Connect via MCP** to view and copy your personal MCP Bearer token (`kind="mcp"`, strictly scoped to `/mcp` only) and client config.
+Demo seeding is explicitly enabled on the live deployment via `SEED_DEMO_USER=true` + `DEMO_USER_PASSWORD` (and auto-enabled on local SQLite dev runs; it stays off by default on other production PostgreSQL databases unless explicitly opted in). Evaluators can also click **Create Account** to sign up with any custom city/diet/allergen profile in 10 seconds, or use `POST /api/eval/token` above for automated tests.
+
+Inside the web app, click **Profile & MCP → Connect via MCP** to view, reveal, rotate, and copy your personal MCP Bearer token (`kind="mcp"`, strictly scoped to `/mcp` only) and ready-to-paste Cursor / Claude Desktop / MCP Inspector configs.
 
 ### 3. Connect Cursor / Claude Desktop / MCP Inspector
 
@@ -162,8 +167,8 @@ Run the reproducible evaluation suite (25+ intents from `backend/app/data/twiggy
 ```bash
 cd backend
 .venv/bin/python ../evals/run.py --limit 25
-# Or against a deployed backend:
-.venv/bin/python ../evals/run.py --limit 25 --base-url https://your-app.vercel.app
+# Or against the live deployment:
+.venv/bin/python ../evals/run.py --limit 25 --base-url https://twiggy-genie-five-dun.vercel.app
 ```
 
 ### Benchmark Summary (Gemini 2.5 Flash, 25 Intents — saved in `evals/results.json`)
@@ -194,47 +199,52 @@ cd backend
 
 ## Deployment Guide (Production-Ready)
 
-The repo is pre-configured for **one-URL production deployment** so that a single live URL (`https://your-app.vercel.app`) serves the Next.js React 19 UI (`/`), REST API (`/api/*`, `/api/eval/token`), SSE streams (`/api/chat`, `/api/orders/stream`), and Streamable HTTP MCP Server (`/mcp`).
+The live deployment runs as a **single-URL Vercel Services application** (`https://twiggy-genie-five-dun.vercel.app`) serving the Next.js 16 frontend (`/`), FastAPI Commerce REST API (`/api/*`, `/api/eval/token`), live SSE streams (`/api/chat`, `/api/orders/stream`), `/health`, and Streamable HTTP MCP server (`/mcp`) — backed by **Supabase Postgres (`ap-south-1` Mumbai)**.
 
-### Step 0 — Managed PostgreSQL (Supabase or Neon)
-Create a free PostgreSQL database on **Supabase** or **Neon** and copy the connection string (`DATABASE_URL`).
-`backend/app/db.py` automatically normalizes `postgres://` / `postgresql://` to `postgresql+asyncpg://`, enables TLS, and sets `statement_cache_size=0` for Supabase PgBouncer (`:6543`) and Neon pooler compatibility.
+### Option A (Live Production Setup): Vercel Services (`vercel.json`) + Supabase Postgres
 
----
+[`vercel.json`](./vercel.json) defines two co-deployed services on **Vercel Fluid Compute** (`fluid: true`, `bom1` Mumbai region, 300s max duration):
+- **`backend`** (`root: "backend"`, `entrypoint: "app/main.py"`): handles `/api/(.*)`, `/mcp`, `/mcp/(.*)`, and `/health`.
+- **`frontend`** (`root: "frontend"`): handles `/(.*)` (Next.js 16 App Router UI + static assets).
 
-### Option A (Recommended — $0 Free Tier + Always Warm): Render + Vercel + Neon/Supabase
+1. **PostgreSQL (`DATABASE_URL`)**: Provisioned on **Supabase** (`ap-south-1` Mumbai) inside an isolated `twiggy` schema with a dedicated `twiggy_app` role over Supavisor transaction pooling (`:6543`, `sslmode=require&pgbouncer=true`). `backend/app/db.py` automatically normalizes `postgres://`/`postgresql://` to `postgresql+asyncpg://`, sets `statement_cache_size=0`, and follows libpq TLS semantics.
+2. **Environment Variables** (set on Vercel project `twiggy-genie`):
+   - `DATABASE_URL` (encrypted), `GEMINI_API_KEY` (encrypted), `GEMINI_MODEL=gemini-2.5-flash`
+   - `CORS_ORIGINS=https://twiggy-genie-five-dun.vercel.app,http://localhost:6274`
+   - `SEED_DEMO_USER=true`, `DEMO_USER_PASSWORD=twiggy123`, `ENABLE_DEMO_ENDPOINTS=true`, `SIMULATOR_STAGE_SECONDS=12`
+3. **Deploy**: `npx vercel --prod --yes` (builds both services atomically in ~35s).
+4. **Keep-Alive**: Set GitHub repo variable `LIVE_APP_URL=https://twiggy-genie-five-dun.vercel.app` so [`.github/workflows/keepalive.yml`](./.github/workflows/keepalive.yml) pings `/health` every 10 minutes (preventing free-tier Supabase 7-day inactivity pauses).
 
-#### 1. Deploy Backend on Render (`FastAPI + /mcp + Order Simulator`)
-[`render.yaml`](./render.yaml) is pre-configured as a 1-click Render Blueprint:
-1. Go to [dashboard.render.com](https://dashboard.render.com) → **New → Blueprint** and select your GitHub repo.
-2. Set the secret/origin env vars:
-   - `DATABASE_URL` = your **Neon** or **Supabase** PostgreSQL connection string
-   - `GEMINI_API_KEY` = your Google Gemini API key
-   - `CORS_ORIGINS` = your deployed Vercel origin (e.g. `https://your-app.vercel.app`, comma-separated if adding `http://localhost:6274` for MCP Inspector)
-3. Render builds `backend/Dockerfile`, verifies `/health`, and gives you `https://twiggy-genie-api.onrender.com`.
-4. *(Keep free Render awake 24/7 through Jan 31)*: In GitHub repo **Settings → Secrets and variables → Actions → Variables**, add `LIVE_BACKEND_URL=https://twiggy-genie-api.onrender.com` — [`.github/workflows/keepalive.yml`](./.github/workflows/keepalive.yml) automatically pings `/health` every 10 minutes!
+### Option B (Alternative Container Deployment): Render (`render.yaml`) + Vercel Frontend
 
-#### 2. Deploy Frontend on Vercel (Single Public URL!)
-1. Import the GitHub repo in [vercel.com](https://vercel.com) and set **Root Directory** to `frontend`.
-2. Add one environment variable:
-   - `BACKEND_URL` = `https://twiggy-genie-api.onrender.com` (your Render backend URL)
-   - *(Leave `NEXT_PUBLIC_API_URL` empty so the built-in Next.js streaming Route Handlers at `/api/[...path]`, `/mcp`, and `/health` proxy transparently from your single `https://your-app.vercel.app` URL!)*
-3. Deploy — your single live URL `https://your-app.vercel.app` now handles UI, `/api/eval/token`, and `/mcp`!
+For standalone container hosting, [`render.yaml`](./render.yaml) and [`backend/Dockerfile`](./backend/Dockerfile) deploy FastAPI as a persistent Docker service on Render, with `frontend` deployed separately on Vercel using `BACKEND_URL=https://<render-host>` and the built-in Next.js streaming Route Handler proxies (`/api/[...path]`, `/mcp`, `/health`).
 
 ---
 
 ### Post-Deploy Live Verification
-Run the automated deploy smoke test against your live URL before submitting:
+Run the automated deploy smoke test against the live URL:
 ```bash
 cd backend
-.venv/bin/python ../scripts/smoke_deploy.py --url https://your-app.vercel.app
+.venv/bin/python ../scripts/smoke_deploy.py --url https://twiggy-genie-five-dun.vercel.app
 ```
-This verifies `/health` (120 restaurants + 3,000 dishes seeded), `/` UI HTML, `401` on unauthenticated `/mcp`, `POST /api/eval/token`, and a full authenticated Streamable HTTP MCP round-trip (tools list, diet/allergen/closed-kitchen/confirmation guardrails, preview → place → track → cancel).
+This verifies `/health` (`db=postgresql`, 120 restaurants + 3,000 dishes seeded, `gemini=True`), `/` UI HTML, `401` on unauthenticated `/mcp`, `POST /api/eval/token`, and a full authenticated Streamable HTTP MCP round-trip (10 tools list, diet/allergen/closed-kitchen/confirmation guardrails, preview → place → track → cancel).
 
 ### CI/CD Gate
 [`.github/workflows/ci.yml`](./.github/workflows/ci.yml) runs on every push/PR:
-1. `pytest --cov=app --cov-fail-under=90` (backend unit, guardrail, commerce, concurrency, SSE, and Streamable HTTP MCP tests)
+1. `pytest --cov=app --cov-fail-under=90` (73 tests: guardrails, commerce, concurrency, SSE, Streamable HTTP MCP, security hardening, and OpenAPI/frontend contract tests)
 2. `npm run typecheck && npm run build` (Next.js 16 / React 19 production build)
 3. Docker build verification for `backend/Dockerfile`
 
-See [ARCHITECTURE.md](./ARCHITECTURE.md) for the full system design, data model, confirmation-ID rationale, and guardrail architecture.
+---
+
+## AI Usage Log
+
+- **Tools used:** Antigravity (Gemini), Claude/MCP Inspector for protocol testing, and Nano Banana image generation for the 8 additional editorial cuisine photos in `frontend/public/images/`.
+- **AI-assisted work:** Initial FastAPI/SQLAlchemy/Next.js scaffolding, Tailwind UI component styling & responsive layout porting, cuisine photography generation, expanding unit/mocked-agent/contract test suites, and generating the codebase knowledge graph (`graphify`).
+- **Manually designed, audited, and verified:**
+  - Single-source-of-truth architecture where Genie exercises the exact same authenticated `/mcp` Streamable HTTP endpoint as external clients.
+  - Code-level guardrail matrix (`guardrails.py`), fail-closed diet/allergen normalization, and atomic SQL `confirmation_id` + `cart_hash` + `>₹2,000` checkout claims (`services.py`).
+  - Pre-turn action-binding & `<untrusted_context_data>` prompt isolation (`agent.py`) plus a 25-finding security audit & hardening pass (`test_security_hardening.py`).
+  - Reproducible 25-intent eval harness (`evals/run.py`), failure diagnosis (Intent #5 Pune biryani gap & Turn-2 confirmation regression fix), Supabase schema/TLS isolation, and live production smoke verification (`scripts/smoke_deploy.py`).
+
+See [ARCHITECTURE.md](./ARCHITECTURE.md) for the full system design, data model, confirmation-ID rationale, trade-offs, and guardrail architecture.
