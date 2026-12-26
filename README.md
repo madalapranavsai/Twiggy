@@ -1,5 +1,10 @@
 # Twiggy Genie — Order Food from Any AI Assistant over MCP
 
+- **Live App (UI + REST API + Streamable HTTP `/mcp`):** https://twiggy-genie-five-dun.vercel.app
+- **Health Check:** https://twiggy-genie-five-dun.vercel.app/health
+- **Streamable HTTP MCP Endpoint:** `https://twiggy-genie-five-dun.vercel.app/mcp`
+- **Public Repository:** https://github.com/madalapranavsai/Twiggy
+
 **Twiggy Genie** is an MCP-native food ordering platform across 6 Indian cities (Bengaluru, Mumbai, Delhi, Hyderabad, Chennai, Pune) seeded with 120 restaurants (`R001`–`R120`) and 3,000 dishes (`D0001`–`D3000`).
 
 Users can order safely from **Claude Desktop, Cursor, MCP Inspector**, or **Genie** (Twiggy's own Next.js AI web assistant) — all hitting the **exact same Streamable HTTP MCP server (`/mcp`)** and **code-enforced guardrails**.
@@ -35,7 +40,7 @@ Users can order safely from **Claude Desktop, Cursor, MCP Inspector**, or **Geni
 Create a fresh isolated user with any dietary/allergen profile and get a Bearer token usable directly on `/mcp` and `/api/*`:
 
 ```bash
-curl -X POST http://localhost:8000/api/eval/token \
+curl -X POST https://twiggy-genie-five-dun.vercel.app/api/eval/token \
   -H "Content-Type: application/json" \
   -d '{
     "diet": "veg",
@@ -68,7 +73,7 @@ Inside the web app, click **Profile & MCP → Connect via MCP** to view and copy
 ### 3. Connect Cursor / Claude Desktop / MCP Inspector
 
 - **Transport**: Streamable HTTP
-- **Endpoint**: `http://localhost:8000/mcp` (or `https://<your-backend-host>/mcp`)
+- **Endpoint**: `https://twiggy-genie-five-dun.vercel.app/mcp` (or `http://localhost:8000/mcp` locally)
 - **Header**: `Authorization: Bearer <token>`
 
 **Cursor (`mcp.json`) / Streamable HTTP Client Config:**
@@ -76,7 +81,7 @@ Inside the web app, click **Profile & MCP → Connect via MCP** to view and copy
 {
   "mcpServers": {
     "twiggy-genie": {
-      "url": "http://localhost:8000/mcp",
+      "url": "https://twiggy-genie-five-dun.vercel.app/mcp",
       "headers": {
         "Authorization": "Bearer YOUR_TOKEN_HERE"
       }
@@ -89,7 +94,7 @@ Inside the web app, click **Profile & MCP → Connect via MCP** to view and copy
 ```bash
 npx @modelcontextprotocol/inspector
 # Select Transport: Streamable HTTP
-# URL: http://localhost:8000/mcp
+# URL: https://twiggy-genie-five-dun.vercel.app/mcp
 # Add Header: Authorization: Bearer YOUR_TOKEN_HERE
 ```
 

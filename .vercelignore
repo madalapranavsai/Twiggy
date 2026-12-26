@@ -1,0 +1,26 @@
+# Local caches, virtualenvs, and build artifacts
+.git
+.github
+.env
+.env.local
+.DS_Store
+*.log
+*.db
+*.sqlite
+*.sqlite3
+.pytest_cache
+.coverage
+htmlcov
+__pycache__
+*.pyc
+
+# Non-runtime directories
+graphify-out
+evals
+scripts
+backend/.venv
+backend/tests
+frontend/node_modules
+frontend/.next
+frontend/out
+frontend/AGENTS.md
